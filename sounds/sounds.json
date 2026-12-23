@@ -1,0 +1,42 @@
+{
+ "boom": [
+  "boom.mp3",
+  0.0,
+  0.5
+ ],
+ "whoosh": [
+  "whoosh.mp3",
+  0.25,
+  0.7
+ ],
+ "ding": [
+  "ding.mp3",
+  0.0,
+  0.5
+ ],
+ "pop": [
+  "pop.mp3",
+  0.0,
+  0.7
+ ],
+ "riser": [
+  "riser.mp3",
+  0.0,
+  0.45
+ ],
+ "correct": [
+  "correct.mp3",
+  0.0,
+  0.4
+ ],
+ "wrong": [
+  "wrong.mp3",
+  0.0,
+  0.3
+ ],
+ "awkward": [
+  "awkward.mp3",
+  0.0,
+  0.3
+ ]
+}

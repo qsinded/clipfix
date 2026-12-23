@@ -3,7 +3,7 @@ Every edit is checked like a hand-made one before it is saved, and the page pick
 import base64, copy, json, os, secrets, shutil, subprocess, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-import pov_style, stream_style
+import config, pov_style, stream_style
 from font_info import FONTS
 
 app = None   # the server module, set by it: files, checks and rendering
@@ -417,11 +417,9 @@ def brief(me, text, before):
 
 def launch(me, port):
     """Claude Code with no commands, no files and no web: only this app's tools."""
-    claude = shutil.which("claude")
-    if not claude:
-        raise RuntimeError("Claude Code was not found on this PC")
-    config = {"mcpServers": {"clip": {"type": "http", "url": f"http://127.0.0.1:{port}/mcp/{me['token']}"}}}
-    return subprocess.Popen([claude, "-p", "--restricted", "--strict-mcp-config", "--mcp-config", json.dumps(config), "--tools", "", "--allowedTools", *(f"mcp__clip__{t['name']}" for t in TOOLS),
+    claude = config.claude()
+    tools = {"mcpServers": {"clip": {"type": "http", "url": f"http://127.0.0.1:{port}/mcp/{me['token']}"}}}
+    return subprocess.Popen([claude, "-p", "--restricted", "--strict-mcp-config", "--mcp-config", json.dumps(tools), "--tools", "", "--allowedTools", *(f"mcp__clip__{t['name']}" for t in TOOLS),
                              "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--system-prompt", SYSTEM],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=tempfile.gettempdir())
 

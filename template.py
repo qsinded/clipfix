@@ -2,7 +2,7 @@
 The template holds the look (font, sizes, colours, layout) and the rules for editing in it. It never holds their footage or wording."""
 import glob, json, os, re, shutil, subprocess, tempfile, threading, time
 
-import pov_style, stream_style
+import config, pov_style, stream_style
 from font_info import FONTS
 
 STYLES = pov_style.STYLES
@@ -91,9 +91,7 @@ def tool(*cmd, why, **more):
 
 def ask_claude(prompt, schema, folder, why, tools="Read"):
     """One question to the Claude Code on this PC. It can only read the files in `folder`: no commands, no web, nothing else."""
-    claude = shutil.which("claude")
-    if not claude:
-        raise RuntimeError("Claude Code was not found on this PC")
+    claude = config.claude()
     if tools:   # it cannot list a folder, so without the names it would never see the pictures
         prompt += "\n\nThe files to open with Read, all of them, before you answer:\n" + "\n".join(sorted(os.listdir(folder)))
     r = tool(claude, "-p", "--restricted", "--strict-mcp-config", "--tools", tools, "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(schema),
@@ -146,6 +144,7 @@ def start(name, link, styles):
         raise ValueError("Give the template a name")
     if key in styles:
         raise ValueError(f"There is already a template called {styles[key].get('label', key)}. Choose another name.")
+    config.claude()
     if not lock.acquire(blocking=False):
         raise ValueError("Another template is still being made")
     making.clear()

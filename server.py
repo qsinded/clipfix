@@ -5,12 +5,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SKILL = os.path.expanduser("~/.claude/skills/clip")
-sys.path.insert(0, SKILL)
+import config   # first: it puts the renderers on the path
+from config import SHEET, SKILL
 import brief, font_info, live, moments, pov_style, stream_style, template
 
-ROOT = "C:/Users/pcx/Videos/clips"
-SHEET = "C:/vault/claude/clip reference sheet.md"   # the user's own rules, from every comment they made on a clip
+ROOT = config.ROOT
 OURS = (".fix.json", ".render.json", ".frame.json")
 STYLES = pov_style.load_styles()
 brief.app = live.app = moments.app = sys.modules[__name__]
@@ -345,7 +344,7 @@ class Handler(BaseHTTPRequestHandler):
             if at == "/api/clips":
                 return self.reply(clips())
             if at == "/api/setup":
-                return self.reply({"styles": STYLES, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
+                return self.reply({"styles": STYLES, "packed": config.PACKED, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
                                    "fonts": {k: {"above": v["above"], "below": v["below"], "file": os.path.basename(v["file"]) if v["file"].startswith(font_info.HERE) else None}
                                              for k, v in font_info.FONTS.items()}})
             if at == "/api/render":
@@ -356,6 +355,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
             if at.startswith("/font/") and at[6:] in os.listdir(font_info.HERE):
                 return self.file(os.path.join(font_info.HERE, at[6:]))
+        if config.PACKED and at == "/api/settings":
+            if post and "open" in q:
+                os.startfile({"clips": ROOT, "sounds": config.SOUNDS}[q["open"]])
+            elif post:
+                set_root(q["clips"])
+            return self.reply({"clips": ROOT, "claude": config.claude_state()})
         if post and at == "/api/stop":
             live.stop()
             return self.reply({})
@@ -419,11 +424,35 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, address)
 
 
+def set_root(folder):
+    """Another folder for the clips. The clips in the old one stay there."""
+    global ROOT
+    folder = os.path.normpath((folder or "").strip().strip('"'))
+    if not os.path.isabs(folder) or live.run["clip"] or render["state"] == "running" or moments.doing["state"] == "running":
+        raise ValueError("Wait until Clip Fixer is done, then try again." if os.path.isabs(folder) else "Give the full path of a folder, like D:\\My clips")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            pass
+    except OSError as e:
+        raise ValueError(f"This folder cannot be used: {e.strerror}")
+    config.save(clips=folder)
+    ROOT = folder
+
+
 def make(port):
     return Server(("127.0.0.1", port), Handler)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and "--parent" in sys.argv:   # started by Clip Fixer.exe, which opens the window
+    config.follow(int(sys.argv[sys.argv.index("--parent") + 1]))
+    srv = make(0)
+    with open(os.path.join(config.DATA, "port.tmp"), "w") as f:
+        f.write(str(srv.server_address[1]))
+    os.replace(os.path.join(config.DATA, "port.tmp"), os.path.join(config.DATA, "port"))
+    threading.Thread(target=config.update_downloader, daemon=True).start()
+    srv.serve_forever()
+elif __name__ == "__main__":
     url = "http://127.0.0.1:8765"
     try:
         srv = make(8765)

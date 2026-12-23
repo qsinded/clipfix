@@ -1,0 +1,9 @@
+Clip Fixer comes with these programs. They are separate programs that it starts; each keeps its own license.
+
+ffmpeg 9.1 (GPL version 3, see ffmpeg.txt). Built by gyan.dev. Source: https://github.com/FFmpeg/FFmpeg and https://www.gyan.dev/ffmpeg/builds/
+Python 3.13 (see Python.txt). https://www.python.org
+yt-dlp (Unlicense; its .exe contains parts under GPL version 3 or later). Source: https://github.com/yt-dlp/yt-dlp
+Deno (MIT). https://github.com/denoland/deno
+whisper-ctranslate2, faster-whisper, CTranslate2 (MIT) and the packages they need: licenses in runtime\Lib\site-packages\*.dist-info
+Fonts: SIL Open Font License or Apache License 2.0 (see "fonts OFL.txt" and "fonts APACHE.txt")
+The sounds were made for Clip Fixer and are free for anyone to use.

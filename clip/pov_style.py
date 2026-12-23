@@ -21,16 +21,22 @@ from font_info import FONTS
 
 BAR, KEEP = 330, 1390          # bar height; source rows kept (burned-in captions start at about 1400)
 CAP_Y, NOTE_Y = 1400, 1585
-SFX_DIR = "C:/Users/pcx/Music/clips/"
+SFX_DIR = (os.environ.get("CLIP_SOUNDS") or os.path.expanduser("~/Music/clips")).replace("\\", "/") + "/"
 # name: (file, seconds of silence before the hit, volume that sits under a -15 LUFS voice)
 SFX = {"boom": ("vine-boom.mp3", 0.08, 0.5), "whoosh": ("whoosh-wind.mp3", 0.08, 0.9), "ding": ("ding-sound-effect_2.mp3", 0.14, 0.7),
        "pop": ("pop_7e9Is8L.mp3", 0.04, 0.8), "riser": ("popular-riser-metallic-sound-effect.mp3", 0.12, 0.45),
        "awkward": ("awkward-moment.mp3", 0.0, 0.9), "faaah": ("faaah.mp3", 0.1, 0.4), "wow": ("anime-wow-sound-effect.mp3", 0.17, 0.5),
        "rizz": ("blush-rizz-sound-effect.mp3", 0.2, 0.4), "correct": ("correct.mp3", 0.07, 0.4), "core": ("core-sound-effect.mp3", 0.05, 0.8),
        "pay": ("apple-pay-sound-effect-original.mp3", 0.09, 0.45)}
+if os.path.isfile(SFX_DIR + "sounds.json"):   # Clip Fixer's download: sounds of its own, and any the user drops in the folder
+    SFX = {k: tuple(v) for k, v in json.load(open(SFX_DIR + "sounds.json", encoding="utf8")).items() if os.path.isfile(SFX_DIR + v[0])}
+    for f in sorted(os.listdir(SFX_DIR)):
+        name = re.sub("[^a-z0-9]+", "-", os.path.splitext(f)[0].lower()).strip("-")[:30]
+        if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")) and name and name not in SFX and f not in [v[0] for v in SFX.values()]:
+            SFX[name] = (f, 0.0, 0.6)
 # small facecams are blown up 2-3x: remove the stream's compression blocks first (plain filters, no AI)
 DEBLOCK = "deblock=filter=strong:block=8:alpha=0.14:beta=0.09:gamma=0.08:delta=0.06,nlmeans=s=3.5:p=5:r=7"
-STYLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "styles")   # one file per look: fonts, colours, sizes, and the rules for using it
+STYLES = os.environ.get("CLIP_STYLES") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "styles")   # one file per look: fonts, colours, sizes, and the rules for using it
 
 
 def load_styles():

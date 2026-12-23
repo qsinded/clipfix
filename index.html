@@ -2,7 +2,7 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315171b'/%3E%3Crect x='7' y='4' width='18' height='24' rx='3' fill='%23ffd23f'/%3E%3Crect x='7' y='4' width='18' height='6' rx='3' fill='%23fff'/%3E%3Cpath d='M13 13v10l8-5z' fill='%2315171b'/%3E%3C/svg%3E">
 <title>Clip Fixer</title>
 <style>
 :root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#2f6bc4;--sfx:#8a4bc0;--big:#1f7a5c;--bad:#ff8b7a}
@@ -74,12 +74,13 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
   <button id="fresh" title="Go back to the clip as Claude made it. You can undo this.">Start over</button>
   <span class="push"></span>
+  <button id="setbtn" hidden>Settings</button>
   <button id="keys" aria-keyshortcuts="?">Shortcuts</button>
   <button id="folder" hidden>Show file</button>
   <button id="render" class="main">Render</button>
 </header>
 <section id="first" aria-label="Start"><h2>Make your first clip</h2><p>Paste a link to a stream or video. Clip Fixer finds the best moments, and Claude drafts a clip from the one you pick.</p>
-  <button class="main" id="begin">Find moments</button><p id="msg2" role="status"></p></section>
+  <p id="need" class="warn" hidden></p><button class="main" id="begin">Find moments</button><p id="msg2" role="status"></p></section>
 <main>
 <section id="stage" aria-label="Preview">
   <div id="screen"><canvas id="cv" width="1080" height="1920" role="img" aria-label="Preview of the clip"></canvas><img id="exact" alt="Exact frame" hidden></div>
@@ -139,6 +140,18 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <p id="rusay" role="status"></p>
   <label id="rubox">Rules Claude follows for this campaign. Check them against the brief, change what is wrong, then save.<textarea id="rutext" rows="10" maxlength="6000"></textarea></label>
   <button id="rusave" class="main">Save rules</button>
+</dialog>
+<dialog id="setdlg" aria-labelledby="seth"><h2 id="seth">Settings</h2>
+  <form id="setform">
+    <label>Folder for your clips<input id="setclips" required></label>
+    <p><button>Use this folder</button> <button type="button" id="setopen">Open it</button></p>
+  </form>
+  <h2>Sounds</h2>
+  <p>Put your own MP3 or WAV files in the sounds folder, then restart Clip Fixer. Only use sounds you are allowed to post.</p>
+  <p><button type="button" id="setsounds">Open the sounds folder</button></p>
+  <h2>Claude Code</h2><p id="setclaude" role="status"></p>
+  <p id="setsay" role="status"></p>
+  <form method="dialog"><button class="main">Close</button></form>
 </dialog>
 <dialog id="keydlg" aria-labelledby="keyh"><h2 id="keyh">Keyboard shortcuts</h2>
   <dl>
@@ -571,6 +584,26 @@ async function watch() {
   $('render').disabled = false
 }
 $('keys').onclick = () => { pause(); $('keydlg').showModal() }
+// ---- settings: only in the downloaded app
+const CLAUDE = {
+  ready: 'Ready.', unknown: 'Clip Fixer could not tell if you are signed in. If editing with Claude fails, open Claude Code once and sign in.',
+  missing: 'Claude Code is not on this PC yet. Clip Fixer needs it to find moments and edit for you. ', 'signed out': 'Open Claude Code once and sign in. Clip Fixer needs it to find moments and edit for you. ',
+}
+async function settings() {
+  const d = await api('/api/settings'), need = d.claude != 'ready'
+  $('setclips').value = d.clips
+  for (const id of ['need', 'setclaude']) {
+    $(id).textContent = CLAUDE[d.claude]
+    if (need) $(id).append(Object.assign(document.createElement('a'), {href: 'https://code.claude.com/docs/en/setup', target: '_blank', rel: 'noreferrer', textContent: 'How to set it up', style: 'color:var(--go)'}))
+  }
+  $('need').hidden = !need
+}
+const setsay = (t, bad) => tell('setsay', t, bad)
+$('setbtn').onclick = () => { pause(); setsay(''); $('setclaude').textContent = 'Checking…'; $('setdlg').showModal(); settings().catch(e => setsay(e.message, true)) }
+$('setform').onsubmit = async e => { e.preventDefault(); try { await api('/api/settings', {clips: $('setclips').value}); location.href = '/' } catch (err) { setsay(err.message, true) } }
+$('setopen').onclick = () => api('/api/settings', {open: 'clips'}).catch(e => setsay(e.message, true))
+$('setsounds').onclick = () => api('/api/settings', {open: 'sounds'}).catch(e => setsay(e.message, true))
+addEventListener('beforeunload', e => { if (setup?.packed && (finding || live || $('render').disabled && clip)) e.preventDefault() })   // closing the window stops the work
 $('begin').onclick = () => $('moments').click()
 $('newtpl').onclick = () => { $('tplerr').textContent = ''; $('tpldlg').showModal() }
 $('tplno').onclick = () => $('tpldlg').close()
@@ -767,6 +800,7 @@ async function clipList(want) {
   const s = setup = await api('/api/setup')
   for (const [k, v] of Object.entries(s.styles)) $('look').add(new Option(v.label, k))
   for (const k of Object.keys(s.sfx)) $('snd').add(new Option(k, k))
+  if (s.packed) { $('setbtn').hidden = false; settings().catch(() => {}) }
   await clipList(new URLSearchParams(location.search).get('clip'))
   $('font').add(new Option('From template', ''))
   await Promise.all(Object.entries(s.fonts).map(([name, f]) => {

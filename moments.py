@@ -4,7 +4,7 @@ import glob, hashlib, json, os, re, shutil, tempfile, textwrap, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs, urlsplit
 
-import clip_tools, pov_style
+import clip_tools, config, pov_style
 from template import ask_claude, check_link, key_of, tool
 
 app = None   # the server module, set by it
@@ -104,7 +104,7 @@ def listen(audio, windows, folder, fast=False):
     wav = os.path.join(folder, "parts.wav")
     tool("ffmpeg", "-v", "error", "-y", "-i", audio, "-filter_complex", parts + "".join(f"[p{i}]" for i in range(len(windows))) + f"concat=n={len(windows)}:v=0:a=1[a]",
          "-map", "[a]", "-ar", "16000", "-ac", "1", wav, why="The sound could not be read")
-    tool("whisper-ctranslate2", wav, "--model", "base", "--compute_type", "int8", *(("--batched", "True", "--batch_size", "8") if fast else ()), "--word_timestamps", "True", "--output_format", "json", "--output_dir", folder, why="The speech could not be read")
+    tool(*config.WHISPER, wav, "--model", "base", "--compute_type", "int8", *(("--batched", "True", "--batch_size", "8") if fast else ()), "--word_timestamps", "True", "--output_format", "json", "--output_dir", folder, why="The speech could not be read")
     words = clip_tools.load_words(os.path.join(folder, "parts.json"))
     for a, b in windows:
         out += [(s - at + a, e - at + a, w) for s, e, w in words if at <= s < at + b - a]
@@ -186,7 +186,7 @@ def scan(link, campaign, creator, low=0, high=None):
         near = merge([[max(t - 45, low), min(t + 25, high)] for t in (peaks if words else peaks[:spots])] or [[low, min(high, low + 600)]])
         part = ""
         if not words:
-            step("Listening to the loudest parts (a few minutes)")
+            step("Listening to the loudest parts (a few minutes)" + config.SPEECH_NOTE)
             words, part = listen(audio, near, tmp, fast=True), " of the loudest parts only"
         lines = lambda windows: "\n".join("\n".join(clip_tools.text_lines([w for w in words if a <= w[0] <= b])) for a, b in windows)
         text = lines(near if part else [[low, high]])
@@ -322,6 +322,7 @@ def get(name):
 
 
 def background(work):
+    config.claude()   # say so now if it is missing, not after minutes of listening
     if not lock.acquire(blocking=False):
         raise ValueError("Still busy with the last one")
     doing.clear()

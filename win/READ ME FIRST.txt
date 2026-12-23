@@ -1,0 +1,14 @@
+CLIP FIXER
+
+1. Extract the whole zip to a folder, for example in Documents. It does not run from inside the zip.
+2. Open "Clip Fixer.exe". Windows may say "Windows protected your PC", because this app has no paid certificate.
+   If you got it from https://github.com/qsinded/clipfix, choose More info, then Run anyway.
+3. To find moments and edit with Claude you need Claude Code on this PC, signed in with your own account:
+   https://code.claude.com/docs/en/setup
+   Fixing clips by hand and rendering work without it.
+
+Your clips are saved in Videos\Clip Fixer. You can change that in Settings.
+Only use videos and sounds you are allowed to use.
+
+To remove Clip Fixer, delete its folder and %LOCALAPPDATA%\Clip Fixer (settings, templates and the speech model).
+Your clips stay where they are.
