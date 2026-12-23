@@ -104,6 +104,10 @@ def check(job, original):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
     for t, name in job.get("flashes", []):
         need(name in pov_style.FLASH and t >= 0, f"Unknown flash: {name}")
+    for m in job.get("marks", []):
+        need(len(m) == 4 and all(type(n) in (int, float) for n in m) and 0 <= m[0] < m[1], "A circle must end after it starts")
+        need(90 <= m[2] <= 990 and 90 <= m[3] <= 1830, "The circle must be on the screen")
+    need("voice" not in job or type(job["voice"]) in (int, float) and 0 <= job["voice"] <= 1, "The video's own sound must be between 0 and 100%")
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")

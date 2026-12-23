@@ -22,7 +22,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, flashes, fonts_here, load_styles, out_time, sounds, splits, ts, zoom_at, zoomed
+from pov_style import BAR, DEBLOCK, align, bar_of, flashes, fonts_here, load_styles, marks, out_time, own_sound, sounds, splits, ts, zoom_at, zoomed
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -111,7 +111,7 @@ def build(job):
             text = re.sub(r"\*(.+?)\*", lambda m: f"{{\\1c&H{bgr(next(colours))}&}}{m[1]}{{\\1c&HFFFFFF&}}", line.upper() if upper else line)
             y = SMALL + (k - (len(job["hook"]) - 1) / 2) * line_h * hook_size / size
             add(4, 0, stop, f"\\pos(540,{y:.0f})\\fs{hook_size}\\bord9\\shad3", text)
-    for a, b, tags, shape in flashes(job, top):
+    for a, b, tags, shape in flashes(job, top) + marks(job):
         add(1, a, b, tags, shape)
     if job.get("credit"):
         add(4, 0, end, "\\pos(540,1500)\\fs44\\bord4\\1a&H40&", job["credit"])
@@ -196,7 +196,7 @@ def main(jobfile, out):
     f += f"[{last}]ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
     for i, (a, b) in enumerate(job["segs"]):
         f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
-    f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000[voice];"
+    f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)}[voice];"
     files, mix = sounds(job, n)
     inputs += files
     f += mix

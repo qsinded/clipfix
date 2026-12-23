@@ -70,6 +70,17 @@ class Styles(unittest.TestCase):
         for text in (pov_style.build(pov), stream_style.build(self.job(look="caps", no_bar=True))[0]):
             self.assertNotIn("m 0 0 l 1080 0", text); self.assertNotIn("AAA", text)
 
+    def test_circle_stays_still_and_its_arrow_taps_it(self):
+        j = self.job(segs=[[0, 2], [5, 10]], marks=[[1, 6, 975, 900], [3, 4, 540, 900]])   # the second one was cut out
+        got = pov_style.marks(j)
+        self.assertEqual([g[:2] for g in got[:3]], [(1, 3), (1, 1.3), (1.3, 1.6)])
+        self.assertEqual((len(got), got[-1][1]), (8, 3))
+        self.assertIn("move(0,0,-60,-60,", got[1][2]); self.assertIn("move(-60,-60,0,0,", got[2][2])
+        self.assertIn("move(0,0,60,-60,", pov_style.marks(self.job(marks=[[0, 1, 200, 900]]))[1][2])
+        for text in (stream_style.build(j)[0], pov_style.build({**j, "look": "pov"})):
+            self.assertEqual(text.count("&H0000E6&"), 8)
+        self.assertEqual((pov_style.own_sound({"voice": 0.15}), pov_style.own_sound({})), (",volume=0.15", ""))
+
     def test_captions_can_be_moved(self):
         y = lambda text, style: [float(l.split("pos(540,")[1].split(")")[0].split(",")[0]) for l in text.splitlines() if l.startswith("Dialogue: 3,") and "pos(540," in l and f",{style}," in l]
         for big in ([], [[2]]):

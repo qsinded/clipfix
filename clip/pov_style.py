@@ -12,10 +12,12 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
+Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
+"voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper).
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
 """
-import difflib, json, os, re, shutil, subprocess, sys
+import difflib, json, math, os, re, shutil, subprocess, sys
 
 from clip_tools import load_words
 import font_info
@@ -59,6 +61,24 @@ def flashes(job, top):
         a, b = out_time(job["segs"], t), out_time(job["segs"], t + last)
         if b > a:
             out.append((a, b, f"\\an7\\pos(0,0)\\bord0\\shad0\\1c&H{colour}&\\1a&H{see}&\\fad(0,{round((b - a) * 1000)})\\p1", f"m 0 {top} l 1080 {top} 1080 1920 0 1920"))
+    return out
+
+
+def marks(job):
+    """[(start, end, tags, drawing)] in clip time, like flashes: a still red circle and an arrow that taps it every 0.6 s (youtube.com/shorts/ClCu_WI3Grw)."""
+    out, dot = [], lambda r, k, x, y: f"{x + r * math.cos(k * math.pi / 24):.0f} {y + r * math.sin(k * math.pi / 24):.0f}"
+    for s, e, x, y in job.get("marks", []):
+        a, b, side = out_time(job["segs"], s), out_time(job["segs"], e), -1 if x >= 540 else 1   # the arrow comes from the middle of the screen
+        tags = lambda place: f"\\an7\\{place}\\bord0\\shad0\\1c&H0000E6&\\p1"
+        ring = [dot(90, k, x, y) for k in range(49)] + [dot(81, k, x, y) for k in range(48, -1, -1)]
+        # along the arrow and across it, from its tip, then turned 45 degrees
+        arrow = [(100 + u, v) for u, v in ((0, 0), (46, 21), (40, 5), (130, 5), (130, -5), (40, -5), (46, -21))]
+        arrow = [f"{x + side * (u - v) * 0.7071:.0f} {y - (u + v) * 0.7071:.0f}" for u, v in arrow]
+        if b > a:
+            out.append((a, b, tags("pos(0,0)"), f"m {ring[0]} l " + " ".join(ring[1:])))
+        for k in range(math.ceil(max(b - a, 0) / 0.3 - 1e-6)):
+            near, far = "0,0", f"{side * 60},-60"
+            out.append((a + 0.3 * k, min(a + 0.3 * (k + 1), b), tags(f"move({far},{near},0,300)" if k % 2 else f"move({near},{far},0,300)"), f"m {arrow[0]} l " + " ".join(arrow[1:])))
     return out
 
 
@@ -150,7 +170,7 @@ def build(job):
         add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}{small(64)}}}{line}")
     if top:
         add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
-    for a, b, tags, shape in flashes(job, top):
+    for a, b, tags, shape in flashes(job, top) + marks(job):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for c in job["caps"]:
         hs = [keys[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
@@ -187,6 +207,10 @@ def build(job):
 
 def bar_of(job):
     return 0 if job.get("no_bar") else job.get("bar", BAR)
+
+
+def own_sound(job):
+    return f",volume={job['voice']}" if "voice" in job else ""
 
 
 def sounds(job, first):
@@ -250,7 +274,7 @@ def main(jobfile, out, sound_only=False):
     f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
     if not sound_only:
         f += f"[cv]tpad=stop_mode=clone:stop_duration={hold},ass={ass}{fonts},format=yuv420p[v];"
-    f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur={hold}[voice];"
+    f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)},apad=pad_dur={hold}[voice];"
     files, mix = sounds(job, 2 if sound_only else 1)   # sound_only: input 1 is the finished video
     f += mix
     inputs = ["-i", job["src"]] + (["-i", out] if sound_only else []) + files

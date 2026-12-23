@@ -35,7 +35,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
 #snd,#mus{max-width:150px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-#tl{position:relative;height:196px;margin-left:86px;touch-action:none;user-select:none}
+#tl{position:relative;height:224px;margin-left:86px;touch-action:none;user-select:none}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -93,7 +93,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
     <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
-    <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button>
+    <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
     <span id="picked" class="push"></span>
     <button id="split" title="Cut the selected sound or song in two at the yellow line (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
@@ -111,7 +111,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Captions</h2>
   <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>or drag them up and down in the preview</span></div>
   <div id="caps"></div>
-  <h2>Sounds and music</h2><div id="sfxs"></div>
+  <h2>Sounds and music</h2><div class="pick"><label>The video’s own sound <input type="range" id="voice" min="0" max="100" step="5"></label><span id="voicepct"></span></div><div id="sfxs"></div>
   <h2>Campaign rules</h2><p><button id="ruopen">Read rules from a link</button></p><pre id="rules"></pre>
 </section>
 <section id="chat" aria-label="Edit with Claude">
@@ -306,6 +306,8 @@ function drawSubs(t) {
     if (e.fad) see *= Math.min(1, e.fad[0] ? (t - e.a) * 1000 / e.fad[0] : 1, e.fad[1] ? (e.z - t) * 1000 / e.fad[1] : 1)
     ctx.globalAlpha = Math.max(see, 0)
     if (e.p) {
+      if (e.c1 == MARK) { x += markDrag[0]; y += markDrag[1] }
+      ctx.translate(x, y)
       const n = e.runs[0].text.match(/-?\d+/g).map(Number)
       ctx.beginPath(); for (let i = 0; i < n.length; i += 2) ctx.lineTo(n[i], n[i + 1]); ctx.closePath(); ctx.fillStyle = rgb(e.c1); ctx.fill(); ctx.restore(); continue
     }
@@ -339,10 +341,29 @@ function capsUnder(ev) {   // the caption on screen now, if the pointer is on it
   const on = subs.filter(e => isCap(e) && o >= e.a && o < e.z), b = on.length && block(on)
   return b && Math.abs(y - b.mid) < b.half + 25 ? {mid: seen.cap_y ?? b.mid, scale} : null
 }
+const MARK = '0000E6'   // the renderer's circle red
+let markDrag = [0, 0]   // shortcut: two circles on screen at once both follow the pointer until it is let go, then only the dragged one has moved
+function at(ev) { const r = $('cv').getBoundingClientRect(), k = Math.min(r.width / 1080, r.height / 1920); return [(ev.clientX - r.left - (r.width - 1080 * k) / 2) / k, (ev.clientY - r.top - (r.height - 1920 * k) / 2) / k] }
+function markUnder(ev) { const [x, y] = at(ev), o = now(); return (job.marks || []).findLastIndex(m => o >= toOut(m[0]) && o < toOut(m[1]) && Math.hypot(x - m[2], y - m[3]) < 110) }
+const inScreen = (v, z) => Math.round(Math.min(Math.max(v, 90), z - 90))
+function dragMark(ev, i) {
+  const s = $('screen'), [x0, y0] = at(ev), [, , mx, my] = job.marks[i]
+  held = now(); pause(); s.setPointerCapture(ev.pointerId)
+  const move = m => { $('exact').hidden = true; const [x, y] = at(m); markDrag = [inScreen(mx + x - x0, 1080) - mx, inScreen(my + y - y0, 1920) - my] }
+  const stop = async e => {
+    s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', stop)
+    const [dx, dy] = markDrag
+    if (e.type == 'pointerup' && (dx || dy)) await edit(() => { job.marks[i][2] = mx + dx; job.marks[i][3] = my + dy; sel = {row: 'marks', i} })
+    markDrag = [0, 0]
+  }
+  s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
+}
 const spots = {high: () => fitCaps(0), middle: () => fitCaps(960), low: () => fitCaps(1420)}
 $('place').onclick = e => { const to = e.target.dataset.to; if (to != null) edit(() => { to ? job.cap_y = spots[to]() : delete job.cap_y }) }
-$('screen').onpointermove = e => $('screen').style.cursor = seen && capsUnder(e) ? 'ns-resize' : ''
+$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && capsUnder(e) ? 'ns-resize' : ''
 $('screen').onpointerdown = ev => {
+  const m = !ev.button && seen && !busy() ? markUnder(ev) : -1
+  if (m >= 0) return dragMark(ev, m)
   const c = !ev.button && seen && !capDrag && capsUnder(ev), s = $('screen')
   if (!c || busy()) return
   held = now(); pause(); s.setPointerCapture(ev.pointerId)
@@ -449,7 +470,7 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], music: ['Music', 80], big: ['Big camera', 108], zooms: ['Zooms', 136], flashes: ['Flashes', 164]}
+const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], music: ['Music', 80], big: ['Big camera', 108], zooms: ['Zooms', 136], flashes: ['Flashes', 164], marks: ['Circles', 192]}
 function items() {
   return [
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
@@ -457,6 +478,7 @@ function items() {
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
+    ...(job.marks || []).map((m, i) => ({row: 'marks', i, a: m[0], z: m[1], name: 'circle', colour: '#c2141b'})),
   ]
 }
 function draw() {
@@ -501,6 +523,7 @@ function draw() {
     b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.dataset.key = `x.${row}.${i}`; b.onclick = () => remove({row, i})
     return b
   }
+  $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; video.volume = job.voice ?? 1
   $('split').disabled = !['sfx', 'music'].includes(sel?.row); $('baron').checked = !job.no_bar
   for (const id of ['p0', 'p1', 'title', 'ad']) $(id).disabled = !!job.no_bar
   $('sfxs').replaceChildren(...allSounds().map(({row: kind, i, s}) => {
@@ -552,6 +575,7 @@ function picked(el) {
     s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
     s.onchange = () => edit(() => { job.flashes[it.i][1] = s.value }); p.append(s)
   }
+  if (it.row == 'marks') p.append('Drag the circle in the preview to move it')
   if (it.row == 'zooms') {
     const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
     Object.assign(v, {type: 'range', min: 105, max: 160, step: 5, value: job.zooms[it.i][2] * 100}); v.setAttribute('aria-label', 'Zoom amount'); v.dataset.key = 'picked'
@@ -633,6 +657,8 @@ function split() {
   edit(() => { const from = s[4] || 0; job[row].splice(i, 1, [s[0], s[1], s[2] ?? 1, round(o - a), from], [round(toSrc(o)), s[1], s[2] ?? 1, round(z - o), round(from + o - a)]); sel = {row, i: i + 1} })
 }
 $('split').onclick = split
+$('voice').oninput = () => { $('voicepct').textContent = $('voice').value + '%'; video.volume = $('voice').value / 100 }
+$('voice').onchange = () => edit(() => { $('voice').value == 100 ? delete job.voice : job.voice = $('voice').value / 100 })
 $('baron').onchange = () => edit(() => { $('baron').checked ? delete job.no_bar : job.no_bar = true })
 function songList(files, want) { $('mus').replaceChildren(...files.map(f => new Option(f.replace(/\.mp3$/, ''), f)), new Option('From this PC…', '')); $('mus').value = want ?? files[0] ?? '' }
 async function addSong(file) {
@@ -656,6 +682,7 @@ $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big
 $('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
 $('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
 $('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
+$('addmark').onclick = () => edit(() => { const a = round(toSrc(now())); (job.marks ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), 975, 900]); sel = {row: 'marks', i: job.marks.length - 1} })
 $('addcap').onclick = () => edit(() => {
   const a = round(toSrc(now())), c = {lines: [['w', 'NEW CAPTION', [a, round(a + .2)]]], end: round(a + 1.2)}
   job.caps.push(c); job.caps.sort((x, y) => start(x) - start(y)); sel = {row: 'caps', i: job.caps.indexOf(c)}

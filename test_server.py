@@ -63,6 +63,11 @@ class Rules(unittest.TestCase):
         for s in ([12, "boom", 4], [12, "boom", 1, 0], [12, "boom", 1, 1, -1], [12, "boom", "1"], [12, "boom", 1, 1, 0, 0], ["12", "boom"]):
             self.bad(sfx=[s])
         self.bad(no_bar="yes")
+        server.check(job(marks=[[0, 5, 975, 900]], voice=0.15), job())
+        for m in ([5, 5, 975, 900], [0, 5, 20, 900], [0, 5, 975, 1900], [0, 5, 975], [0, 5, "975", 900]):
+            self.bad(marks=[m])
+        for v in (-1, 1.5, "1", None):
+            self.bad(voice=v)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.pov_style, "MUSIC", tmp + "/"):
             self.bad(music=[[12, "../boom.mp3", 1, 2, 0]])
             open(tmp + "/song.mp3", "w").close()

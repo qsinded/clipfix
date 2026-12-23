@@ -246,6 +246,7 @@ def describe(job, ids):
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
     out += [f"{i} flash {o(f[0]):.2f}: {f[1]}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
+    out += [f"red circle with an arrow (the user's, you cannot change it) {o(m[0]):.2f}-{o(m[1]):.2f}, at {m[2]},{m[3]} on the 1080x1920 screen" for m in job.get("marks", [])]
     out += [f"music (the user's, you cannot change it) {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 else total:.2f}: {s[1]}" for s in job.get("music", [])]
     return "\n".join(out)
 
