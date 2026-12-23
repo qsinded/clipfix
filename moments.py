@@ -260,6 +260,23 @@ def to_job(d, src, title, look, size, length, words):
     return job
 
 
+def free_name(work, name):
+    """The name, or the first free one after it: name-2, name-3..."""
+    n = 2
+    while os.path.exists(os.path.join(work, f"{name}-{n}.json")):
+        n += 1
+    return f"{name}-{n}"
+
+
+def recordings(most=20):
+    """The newest videos in the user's Videos folder, outside the clips folder: [(path, when changed)]."""
+    out, own = [], os.path.realpath(app.ROOT)
+    for folder, inside, files in os.walk(config.videos()):
+        inside[:] = [d for d in inside if os.path.realpath(os.path.join(folder, d)) != own and not d.startswith((".", "done clips"))]
+        out += [os.path.join(folder, f) for f in files if f.lower().endswith((".mp4", ".mkv", ".mov", ".webm"))]
+    return sorted(((p.replace("\\", "/"), os.path.getmtime(p)) for p in out), key=lambda x: -x[1])[:most]
+
+
 def open_at(link, first, last, folder):
     """What ffmpeg should open for one moment, and where to seek: the site's own picture and sound streams, so only this part is fetched."""
     if not link.startswith("http"):
@@ -275,14 +292,18 @@ def open_at(link, first, last, folder):
         return glob.glob(os.path.join(folder, "raw.*")), ()
 
 
-def draft(s, m, look):
-    """Download the moment, hear its words, let Claude lay it out, and save it as a new clip. Returns its name in the clip list."""
+def draft(s, m, look, plain=None):
+    """Download the moment, hear its words, let Claude lay it out, and save it as a new clip. Returns its name in the clip list.
+    plain = {"bar": [line, line], "x": 0-1, "talk": whether somebody speaks, "top": rows to cut off}: no facecam, so a wide picture is cropped to fill the screen there and no layout is needed."""
     work = os.path.join(app.ROOT, s["campaign"], "work")
     os.makedirs(work, exist_ok=True)
     name = f"{key_of(m['title'])[:28].strip('-') or 'clip'}-{int(m['start'])}"
     path = os.path.join(work, name + ".json")
     if os.path.exists(path):
-        raise RuntimeError(f"This moment is already a clip: {name}")
+        if not s.get("again"):
+            raise RuntimeError(f"This moment is already a clip: {name}")
+        name = free_name(work, name)
+        path = os.path.join(work, name + ".json")
     first, last = max(m["start"] - BEFORE, s["from"]), min(m["end"] + AFTER, s["to"])
     with tempfile.TemporaryDirectory(dir=work, prefix="new-") as tmp:
         step("Downloading the moment")
@@ -291,6 +312,8 @@ def draft(s, m, look):
         width, height = probe["width"], probe["height"]
         if height > width:
             size, shape = (1080, 1920), "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+        elif plain:
+            size, shape = (1080, 1680), f"crop=iw:ih-{plain['top']}:0:{plain['top']},scale=1080:1680:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1680:(iw-1080)*{plain['x']}"
         else:   # the renderers expect a 16:9 picture
             height = min(height, 1080) // 2 * 2
             width = round(height * 16 / 9 / 2) * 2
@@ -298,26 +321,33 @@ def draft(s, m, look):
         clip = os.path.join(tmp, name + ".mp4")
         tool("ffmpeg", "-v", "error", "-y", *(x for v in sources for x in (*seek, "-i", v)), "-map", "0:v:0", "-map", f"{len(sources) - 1}:a:0", "-vf", shape + ",setsar=1,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "60",
              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", clip, why="The moment could not be prepared")
-        length = float(tool("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip, why="The moment could not be read").stdout)
-        step("Listening to every word")
+        try:
+            length = float(tool("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip, why="The moment could not be read").stdout)
+        except ValueError:   # nothing was there to cut out
+            raise RuntimeError("That part is after the end of the video")
+        step("Listening to every word" if not plain or plain["talk"] else "Finishing the clip")
         look_in = os.path.join(tmp, "look")
         os.mkdir(look_in)
         with ThreadPoolExecutor(4) as pool:
-            hearing = pool.submit(listen, clip, [[0, length]], tmp)
+            hearing = pool.submit(listen, clip, [[0, length]], tmp) if not plain or plain["talk"] else None
             shots = [pool.submit(tool, "ffmpeg", "-v", "error", "-ss", f"{length * (i + 0.5) / 4:.2f}", "-i", clip, "-frames:v", "1", "-vf", "drawgrid=w=120:h=120:t=1:c=yellow@0.5", "-q:v", "3",
                                  os.path.join(look_in, f"frame-{length * (i + 0.5) / 4:04.1f}s.jpg"), why="The moment could not be read") for i in range(4)]
             for x in shots:
                 x.result()
-            words = hearing.result()
-        if not words:
+            words = hearing.result() if hearing else []
+        if not words and not plain:
             raise RuntimeError("Nobody could be heard talking in this moment")
         step("Claude is laying out the clip")
         tall = size[1] > size[0]
-        d = ask_claude(LAYOUT.format(house=app.house_rules(1, 2, 3) or "none", title=m["title"], width=size[0], height=size[1], cols=-(-size[0] // 120), rows=-(-size[1] // 120), length=length, start=m["start"] - first, end=m["end"] - first,
+        d = {"start": m["start"] - first, "end": m["end"] - first, "bar": plain["bar"], "captions": []} if plain else ask_claude(LAYOUT.format(house=app.house_rules(1, 2, 3) or "none", title=m["title"], width=size[0], height=size[1], cols=-(-size[0] // 120), rows=-(-size[1] // 120), length=length, start=m["start"] - first, end=m["end"] - first,
                                      words=" ".join(f"[{a:.1f}] {w}" for a, _, w in words),
                                      cam="[0, 0, 0, 0], this video is already vertical" if tall else "[x, y, width, height] in pixels of the streamer's own camera picture (a small video of a real person, usually in a corner or at a side), just inside its border. Count the grid lines to its edges: column x 120, row x 120. Without a separate camera, a box of that shape around the main speaker's head and shoulders"),
                        DRAFT, look_in, "Claude could not lay out the clip")
         job = to_job(d, name + ".mp4", s["creator"], look, size, length, name + ".words.json")
+        if plain:
+            job.update(bar=240, keep=1680)
+            if not words:
+                del job["words"]
         with open(os.path.join(tmp, name + ".words.json"), "w", encoding="utf8") as f:
             json.dump({"segments": [{"start": a, "end": b, "text": w, "words": [{"start": a, "end": b, "word": w}]} for a, b, w in words]}, f, ensure_ascii=False)
         trial = os.path.join(tmp, name + ".json")

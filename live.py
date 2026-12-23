@@ -1,16 +1,17 @@
-"""Claude edits a clip while you watch. The Claude Code on this PC gets four tools from this app and nothing else: look, result, edit, style.
+"""Claude edits a clip while you watch. The Claude Code on this PC gets the tools below from this app and nothing else.
+A chat belongs to a clip, or starts without one ("chat:..."): when Claude makes a clip in it, the whole chat moves to that clip.
 Every edit is checked like a hand-made one before it is saved, and the page picks it up from the log."""
 import base64, copy, json, os, secrets, shutil, subprocess, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
-import config, pov_style, stream_style, template
+import config, moments, pov_style, stream_style, template
 from font_info import FONTS
 
 app = None   # the server module, set by it: files, checks and rendering
-MOST, MINUTES = 60, 15
+MOST, MINUTES, TOGETHER = 60, 30, 3   # edits and minutes for one request; how many chats can work at the same time
 ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks"}
 logs, views, lock = {}, {}, threading.RLock()   # clip -> what was said and done (for the page and Claude's next turn), and its newest picture data
-run = {"clip": None}
+runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that became a clip -> that clip
 
 
 # ---- edits: Claude counts in seconds of the finished clip, the job in seconds of the source ------------------------------
@@ -37,7 +38,8 @@ def word_times(lines, a, z, heard):
         pov_style.align([cap], heard, [[a - 0.3, z + 0.3]])
         times = [t for l in cap["lines"] for t in l[2]]
     except (AssertionError, IndexError, ValueError):
-        times = [a + (z - a) * 0.7 * i / sum(count) for i in range(sum(count))]
+        last = (z - a) * 0.7 if heard else min((z - a) * 0.7, 0.1 * sum(count))   # nobody says it: show it quickly
+        times = [a + last * i / sum(count) for i in range(sum(count))]
     times = sorted(round(min(max(t, a), z - 0.1), 3) for t in times)
     out = []
     for n in count:
@@ -320,6 +322,18 @@ save: name, changes, base. An existing name changes that template (an older copy
 Saving does not change the clip: use edit, action template, to put the clip in it.""",
      "inputSchema": {"type": "object", "required": ["action"], "additionalProperties": False, "properties": {
          "action": {"enum": ["see", "study", "status", "save"]}, "name": TEXT, "link": TEXT, "base": TEXT, "changes": {"type": "object", "additionalProperties": False, "properties": template.FIELDS}}}},
+    {"name": "source", "description": """Where a clip comes from. Use it when this chat has no clip yet.
+videos: the newest recordings in the user's Videos folder
+clips: the clips already in the app. rules: campaign. The saved rules of a campaign
+frames: video, times (up to 12, seconds of the video). See the video before choosing
+moments: video, campaign, creator, part ("6:00-2:16:00", optional). Finds the best moments of a talking video or stream, takes some minutes. Returns at once: call status until the list is there
+make: makes the clip, by scan and n from moments, or by video, start, end and title. Also template, creator (the name under the white bar) and campaign (folder name; "my clips" if there is none). facecam false when there is no small streamer camera in the picture: then give bar (2 lines, capitals, at most 30 characters each, plain and true) x (0-1, which part of a wide picture fills the screen, 0.5 = middle), talk (true when somebody speaks in it, so the words are written down) and top (pixel rows to cut off the top, such as the title bar of a recorded window: 24 for Roblox Player recordings that show one); templates without facecam are those marked so in the brief. Returns at once: call status until the clip is there
+copy: clip (a name from clips). A new version of a clip; the first one stays as it is
+status: how moments or make is going (waits up to 40 seconds)
+video is a link or file path the user wrote in this chat, or a path from videos.""",
+     "inputSchema": {"type": "object", "required": ["action"], "additionalProperties": False, "properties": {
+         "action": {"enum": ["videos", "clips", "rules", "frames", "moments", "make", "copy", "status"]}, "video": TEXT, "times": {"type": "array", "items": NUM, "maxItems": 12}, "campaign": TEXT, "creator": TEXT, "part": TEXT,
+         "scan": TEXT, "n": {"type": "integer"}, "start": NUM, "end": NUM, "title": TEXT, "template": TEXT, "facecam": {"type": "boolean"}, "bar": {"type": "array", "items": TEXT, "minItems": 2, "maxItems": 2}, "x": NUM, "talk": {"type": "boolean"}, "top": {"type": "integer"}, "clip": TEXT}}},
 ]
 
 
@@ -328,11 +342,14 @@ def shrink(jpeg, wide):
 
 
 def sheet(job, path, times):
-    src = os.path.join(os.path.dirname(path), job["src"])
     total = pov_style.out_time(job["segs"], job["segs"][-1][1])
+    return frames(os.path.join(os.path.dirname(path), job["src"]), [to_src(job["segs"], min(max(t, 0), total - 0.1), True) for t in times])
+
+
+def frames(src, times):
     with tempfile.TemporaryDirectory() as tmp:
         def grab(n):
-            t = to_src(job["segs"], min(max(times[n], 0), total - 0.1), True)
+            t = max(times[n], 0)
             view = "scale=480:-2" if len(times) > 1 else "drawgrid=w=120:h=120:t=1:c=yellow@0.5,scale='min(iw,1440)':-2"
             subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", src, "-frames:v", "1", "-vf", view, f"{tmp}/{n}.jpg"], check=True)
         with ThreadPoolExecutor(4) as pool:
@@ -368,7 +385,7 @@ def style(me, q):
         return "Started. Call status until it is ready."
     if action == "status":
         until = time.time() + 40
-        while template.making["state"] == "running" and time.time() < until and run is me:
+        while template.making["state"] == "running" and time.time() < until and me["on"]:
             me["step"] = template.making.get("step", "Studying the video")
             time.sleep(0.5)
         now = dict(template.making)
@@ -380,20 +397,130 @@ def style(me, q):
         return f"{now['state']}: {now.get('step', '')}"
     if action == "save":
         with lock:
-            if run is not me:
+            if not me["on"]:
                 raise ValueError("The user stopped this. Do nothing more.")
             key = named(q.get("name"))
             return ready(template.save(key, q.get("name", ""), named(q.get("base")), q.get("changes") or {}, styles), "Changed template" if key else "New template")
     raise ValueError("Unknown action")
 
 
-def use(me, tool, q):
-    """One tool call. `me` is the run it belongs to; once that run is over nothing more is accepted."""
+def picture(b):
+    return [{"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/jpeg"}]
+
+
+def attach(me, clip):
+    """Give this chat its clip. The conversation goes with it, and the page follows."""
+    path = app.find(clip)
+    job = app.load(path)
     with lock:
-        if run is not me:
+        if not me["on"]:
+            raise ValueError("The user stopped this. Do nothing more.")
+        old = me["clip"]
+        logs[clip] = logs.pop(old, [])
+        runs[clip] = runs.pop(old)
+        moved[old] = clip
+        me.update(clip=clip, path=path, job=job, ids=label(job), heard=heard_in(path), rules_warnings=app.warnings(job, app.rules_of(path)))
+        note(clip, kind="clip", text=f"New clip: {os.path.basename(clip)[:-5]}", job=job)
+    return f"The clip is ready and open for the user: {clip}. Times are now seconds of this clip.\n\n" + about(me)
+
+
+def source(me, q):
+    """Where a clip comes from: a link or recording the user has, or a clip that is already there."""
+    action, text = q["action"], lambda t: [{"type": "text", "text": t}]
+    if action == "videos":
+        return text("\n".join(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}  {p}" for p, at in moments.recordings()) or "There are no videos in the Videos folder")
+    if action == "clips":
+        return text("\n".join(f"{c['clip']}: {c['pov']}" for c in app.clips()[:60]) or "There are no clips yet")
+    if action == "rules":
+        folder = moments.folder_of(q.get("campaign"))
+        return text((folder and app.rules_of(os.path.join(app.ROOT, folder, "work", "x.json"))[:6000]) or "No rules are saved for this campaign")
+    if action == "status":
+        until = time.time() + 40
+        while moments.doing["state"] == "running" and time.time() < until and me["on"]:
+            me["step"] = moments.doing.get("step", "Working")
+            time.sleep(0.5)
+        now = dict(moments.doing)
+        if not me.get("waiting"):
+            return text("Nothing of this chat is running")
+        if now["state"] == "running":
+            return text(f"Still running: {now.get('step', '')}. Call status again.")
+        waiting, me["waiting"] = me["waiting"], None
+        if now.get("started") != waiting:
+            raise ValueError("Something else was started in the meantime. The result is under clips, or start it again.")
+        if now["state"] == "failed":
+            raise ValueError(now["error"])
+        if now.get("clip"):
+            return text(attach(me, now["clip"]))
+        s = moments.get(now["scan"])
+        return text(f"scan {now['scan']}: {s['title']} ({s['length']:.0f} s), creator {s['creator']}\n" + "\n".join(f"{i}. {m['start']}-{m['end']} s, score {m['score']}: {m['title']}. {m['why']}" for i, m in enumerate(s["moments"])))
+    if me["job"] and action in ("make", "copy"):
+        raise ValueError("This chat has a clip already. For another one the user presses New chat.")
+    if action == "copy":
+        path = app.find(q.get("clip"))
+        if not path:
+            raise ValueError("Take the name from clips")
+        first, job = app.read(path), app.load(path)
+        work, name = os.path.dirname(path), moments.free_name(os.path.dirname(path), os.path.basename(path)[:-5])
+        app.write(os.path.join(work, name + ".json"), {**job, **{k: first[k] for k in ("words", "shift") if k in first}})
+        return text(attach(me, q["clip"].rsplit("/", 1)[0] + f"/{name}.json"))
+    if action == "make" and q.get("scan"):
+        s = moments.get(q["scan"])
+        if not 0 <= q.get("n", -1) < len(s["moments"]):
+            raise ValueError("n is the number of a moment in that scan")
+        m, campaign = dict(s["moments"][q["n"]]), s["campaign"]
+        video = s["link"]
+    elif action in ("moments", "frames", "make"):
+        video, campaign = (q.get("video") or "").strip().strip('"'), q.get("campaign") or "my clips"
+        wrote = [e["text"] for e in logs.get(me["clip"], []) if e["kind"] == "ask"]   # never a link from a transcript or picture
+        if not video or not (any(video in t for t in wrote) or video.replace("\\", "/") in [p for p, _ in moments.recordings()]):
+            raise ValueError("video must be a link or file path the user wrote in this chat, or one from videos")
+        m = {"start": q.get("start", 0), "end": q.get("end", 0), "title": q.get("title", "")}
+        s = {"link": moments.check_link(video), "title": m["title"], "campaign": moments.folder_of(campaign), "creator": "", "from": 0, "to": float("inf")}
+    else:
+        raise ValueError("Unknown action")
+    if action == "frames":
+        times = [float(t) for t in q.get("times", [])][:12]
+        if not times:
+            raise ValueError("Give the times to look at, in seconds of the video")
+        me["step"] = "Looking at the video"
+        with tempfile.TemporaryDirectory() as tmp:
+            if video not in me["opened"]:
+                urls, seek = moments.open_at(video, times[0], times[0] + 1, tmp)
+                if not seek:
+                    raise ValueError("This site does not let the app look before downloading. Use moments, or make the clip and look at that.")
+                me["opened"][video] = urls[0]
+            return picture(frames(me["opened"][video], times))
+    if action == "moments":
+        moments.find(video, campaign, q.get("creator", ""), q.get("part", ""))
+    else:
+        if q.get("template") not in app.STYLES:
+            raise ValueError("Templates: " + ", ".join(app.STYLES))
+        if not m["title"].strip() or not 5 <= m["end"] - m["start"] <= 90 or m["start"] < 0:
+            raise ValueError("A clip needs a title and must be 5 to 90 seconds long")
+        plain = None
+        if not q.get("facecam", True):
+            bar = [app.moments.name_of(b)[:30] for b in q.get("bar", [])]
+            if len(bar) != 2 or not bar[0] or not 0 <= q.get("x", 0.5) <= 1:
+                raise ValueError("Without a facecam, give bar (2 lines of at most 30 characters) and x between 0 and 1")
+            plain = {"bar": bar, "x": q.get("x", 0.5), "talk": bool(q.get("talk")), "top": min(max(int(q.get("top", 0)), 0), 200)}
+        s.update(creator=moments.name_of(q.get("creator")) or s["creator"], again=True)
+        if not s["creator"]:
+            raise ValueError("Give creator: the name under the white bar")
+        moments.background(lambda: {"clip": moments.draft(s, m, q["template"], plain)})
+    me["waiting"] = moments.doing.get("started")   # so another chat's result is never taken for this one
+    return text("Started. Call status until it is ready.")
+
+
+def use(me, tool, q):
+    """One tool call. `me` is the request it belongs to; once that is over nothing more is accepted."""
+    with lock:
+        if not me["on"]:
             raise ValueError("The user stopped this. Do nothing more.")
         job = copy.deepcopy(me["job"])
-    picture = lambda b: [{"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/jpeg"}]
+    if tool == "source":
+        return source(me, q)
+    if not job and tool != "style":
+        raise ValueError("There is no clip in this chat yet. Make one with source first.")
     if tool == "look":
         me["step"] = "Looking at the footage"
         return picture(sheet(job, me["path"], q["times"][:12]))
@@ -406,7 +533,7 @@ def use(me, tool, q):
     if tool != "edit":
         raise ValueError("Unknown tool")
     with lock:   # one at a time, even when Claude sends several together
-        if run is not me:
+        if not me["on"]:
             raise ValueError("The user stopped this. Do nothing more.")
         if me["edits"] >= MOST:
             raise ValueError(f"{MOST} edits is the limit for one request. Finish now.")
@@ -425,8 +552,8 @@ def use(me, tool, q):
 
 def mcp(token, m):
     """The tool protocol Claude Code speaks (MCP over HTTP). Returns the answer, or None when none is expected."""
-    me = run
-    if not me["clip"] or not secrets.compare_digest(token.encode(), me["token"].encode()):
+    me = next((r for r in list(runs.values()) if secrets.compare_digest(token.encode(), r["token"].encode())), None)
+    if not me:
         raise PermissionError
     if "id" not in m:
         return None
@@ -448,9 +575,10 @@ def mcp(token, m):
 
 # ---- one request from the user ------------------------------------------------------------------------------------------
 
-SYSTEM = """You edit one short vertical clip in Clip Fixer while the user watches. You have four tools: look, result, edit and style. Make real choices like a good short-form editor, one edit call per change, each with a short plain reason.
+SYSTEM = """You make and edit one short vertical clip in Clip Fixer while the user watches. You have five tools: source, look, result, edit and style. Make real choices like a good short-form editor, one edit call per change, each with a short plain reason.
 
 How to work
+- A chat without a clip starts with talking: find out what they want to make, from which video, and in what style, one question at a time and only what you do not know yet. When they mean a recording of theirs, look it up with videos. Offer the moments you found and let them pick, unless they told you to choose. Make the clip only when the video, the part and the wish are clear, then edit it here the way they described.
 - This is a conversation. If the user asks something or wants to talk about a style, answer in plain words and change nothing. Ask at most one question, and only when you cannot sensibly go on without it.
 - A new editing style: when they give a video link, study it and save it as a template; when they describe it, choose the closest template as the base, save your version under a new name with clear rules, and say what you chose. Put it on this clip if they asked for that, and check 1 moment with result. Later wishes about that style ("bigger captions, always") change the template too.
 - If a wish needs an effect these tools do not have, say so in one sentence and offer the nearest thing they can do. Never claim an effect that is not there.
@@ -496,22 +624,28 @@ def recent(clip, look):
     return "\n".join(out) or "none"
 
 
-def brief(me, text, before):
+def about(me):
+    """What Claude needs to know about the clip of this chat."""
     job, style = me["job"], app.STYLES[me["job"]["look"]]
     o = lambda t: pov_style.out_time(job["segs"], t)
     said = [(o(s), w) for s, _, w in me["heard"] if any(a <= s < b for a, b in job["segs"])]
-    talk = [f"{'You' if e['kind'] == 'say' else 'User' if e['kind'] == 'ask' else 'Edit'}: {e.get('text') or e['what']}" for e in before if e["kind"] in ("ask", "say", "edit", "style")][-30:]
     return "\n\n".join([
-        f"The user's request: {text}",
         f"Timeline now:\n{describe(job, me['ids'])}",
         f"Template {style['label']}: {style['rules']}" + (f" About {style['cuts_per_10s']} cuts per 10 s." if style.get("cuts_per_10s") else "")
         + (f" Zoom {style['zoom']}." if style.get("zoom") else "") + (f" Flash {style['flash']}." if style.get("flash") else ""),
         "Transcript, with the second each word starts:\n" + (" ".join(f"[{t:.1f}] {w}" if i % 5 == 0 else w for i, (t, w) in enumerate(said)) or "none for this clip: only the captions above"),
-        "The user's own rules for every clip:\n" + (app.house_rules(1, 3) or "none"),
         "Campaign rules:\n" + (app.rules_of(me["path"])[:6000] or "none saved"),
-        "Recent edits in this template:\n" + recent(me["clip"], job["look"]),
+        "Recent edits in this template:\n" + recent(me["clip"], job["look"])])
+
+
+def brief(me, text, before):
+    talk = [f"{'You' if e['kind'] == 'say' else 'User' if e['kind'] == 'ask' else 'Edit'}: {e.get('text') or e['what']}" for e in before if e["kind"] in ("ask", "say", "edit", "style")][-30:]
+    return "\n\n".join([
+        f"The user's request: {text}",
+        about(me) if me["job"] else "There is no clip in this chat yet. Campaigns: " + (", ".join(c for c in sorted(os.listdir(app.ROOT)) if os.path.isdir(os.path.join(app.ROOT, c, "work"))) or "none"),
+        "The user's own rules for every clip:\n" + (app.house_rules(1, 3) or "none"),
         "Earlier in this chat:\n" + ("\n".join(talk) or "nothing"),
-        "Sounds: " + ", ".join(pov_style.SFX) + "\nMusic: " + (", ".join(app.music()) or "none") + "\nFonts: " + ", ".join(FONTS) + "\nTemplates: " + ", ".join(app.STYLES)])
+        "Sounds: " + ", ".join(pov_style.SFX) + "\nMusic: " + (", ".join(app.music()) or "none") + "\nFonts: " + ", ".join(FONTS) + "\nTemplates: " + ", ".join(k + (" (no facecam)" if "keys" in s else "") for k, s in app.STYLES.items())])
 
 
 def launch(me, port):
@@ -524,42 +658,45 @@ def launch(me, port):
 
 
 def start(clip, path, text, port):
-    global run
-    text = (text or "").strip()[:2000] or "Edit this clip in its template's style."
+    text = (text or "").strip()[:2000] or (path and "Edit this clip in its template's style.")
+    if not text:
+        raise ValueError("Write what you want to make first")
     with lock:
-        if run["clip"]:
-            raise ValueError("Claude is still editing a clip")
-        job = app.load(path)
+        if clip in runs:
+            raise ValueError("Claude is still working in this chat")
+        if len(runs) >= TOGETHER:
+            raise ValueError(f"Claude is working in {TOGETHER} chats already. Wait for one to finish, or stop one.")
+        job = app.load(path) if path else None
         before = list(logs.get(clip, []))
-        me = {"clip": clip, "path": path, "token": secrets.token_urlsafe(24), "job": job, "ids": label(job), "heard": heard_in(path), "edits": 0,
-              "step": "Starting", "started": time.time(), "rules_warnings": app.warnings(job, app.rules_of(path)), "proc": None}
-        run = me
+        me = {"clip": clip, "path": path, "token": secrets.token_urlsafe(24), "job": job, "ids": label(job or {}), "heard": heard_in(path) if path else [], "edits": 0, "on": True, "opened": {},
+              "step": "Starting", "started": time.time(), "rules_warnings": app.warnings(job, app.rules_of(path)) if path else [], "proc": None}
+        runs[clip] = me
         note(clip, kind="ask", text=text, job=job)
 
     def work():
         error, last = None, ""
         try:
             me["proc"] = p = launch(me, port)
-            if run is not me:   # stopped before it began
+            if not me["on"]:   # stopped before it began
                 p.kill()
             timer = threading.Timer(MINUTES * 60, lambda: finish(me, f"Stopped after {MINUTES} minutes."))
             timer.start()
             try:
                 p.stdin.write(brief(me, text, before))
                 p.stdin.close()
-                me["step"] = "Reading the clip"
+                me["step"] = "Reading the clip" if path else "Thinking"
                 for line in p.stdout:
                     try:
                         m = json.loads(line)
                     except ValueError:
                         last = line.strip() or last
                         continue
-                    if run is not me:
+                    if not me["on"]:
                         break
                     if m.get("type") == "assistant":
                         for b in m["message"]["content"]:
                             if b.get("type") == "text" and b["text"].strip():
-                                note(clip, kind="say", text=b["text"].strip())
+                                note(me["clip"], kind="say", text=b["text"].strip())
                     elif m.get("type") == "result" and m.get("is_error"):
                         error = str(m.get("result") or m.get("subtype"))
                 if p.wait() and not error:
@@ -575,18 +712,19 @@ def start(clip, path, text, port):
     return t
 
 
-def stop():
-    if run["clip"]:
-        finish(run, "You stopped this. The edits that landed are kept; Undo takes them back.")
+def stop(clip=None):
+    """One chat, or all of them."""
+    for me in [r for k, r in list(runs.items()) if clip in (None, k)]:
+        finish(me, "You stopped this. The edits that landed are kept; Undo takes them back.")
 
 
 def finish(me, why=None):
     """End a run. Its token stops working at once, so an edit that is still on its way is refused."""
-    global run
     with lock:
-        if run is not me:
+        if not me["on"]:
             return
-        run = {"clip": None}
+        me["on"] = False
+        del runs[me["clip"]]
         note(me["clip"], kind="end", text=why or "", error=bool(why), took=round(time.time() - me["started"]), edits=me["edits"])
     p = me["proc"]
     if p and p.poll() is None and why:
@@ -595,11 +733,19 @@ def finish(me, why=None):
 
 def status(clip, since):
     with lock:
-        events, on = logs.get(clip, []), run["clip"]
+        if clip in moved:
+            return {"moved": moved[clip]}
+        events, me = logs.get(clip, []), runs.get(clip)
         new = events[since:]
-        out = {"running": on, "n": len(events), "events": new}
-        if on:
-            out.update(step=run["step"], started=run["started"])
+        out = {"running": bool(me), "n": len(events), "events": new}
+        if me:
+            out.update(step=me["step"], started=me["started"])
         if any(e["kind"] == "edit" for e in new):
             out["view"] = views[clip]
         return out
+
+
+def chats():
+    """The chats that have no clip yet, newest first."""
+    with lock:
+        return [{"id": k, "title": next((e["text"] for e in v if e["kind"] == "ask"), "")[:60]} for k, v in reversed(logs.items()) if k.startswith("chat:")]

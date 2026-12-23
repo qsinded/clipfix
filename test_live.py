@@ -52,6 +52,10 @@ class Edits(unittest.TestCase):
         self.do("caption", start=4, end=6, lines=[{"text": "did you quit"}], heard=heard)
         self.assertEqual(self.job["caps"][1]["lines"][0][2], [14.1, 14.4, 15.2])
 
+    def test_a_caption_nobody_says_appears_quickly(self):
+        self.do("caption", start=4, end=9, lines=[{"text": "what will I"}])
+        self.assertEqual(self.job["caps"][1]["lines"][0][2], [14, 14.1, 14.2])
+
     def test_caption_changes_only_what_is_given(self):
         self.do("caption", id="c1", hot=True)
         self.do("caption", id="c1", start=2)
@@ -110,6 +114,70 @@ class Edits(unittest.TestCase):
         self.bad("{ }", "bar", lines=[{"text": "{\\p1}"}, {"text": "b"}])
 
 
+class Source(unittest.TestCase):
+    """A chat that starts without a clip."""
+    CHAT = "chat:12345678-abcd"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        work = os.path.join(self.tmp.name, "camp", "work")
+        os.makedirs(work)
+        with open(os.path.join(work, "one.json"), "w") as f:
+            json.dump(job(), f)
+        with open(os.path.join(work, "a.mp4"), "wb") as f:
+            f.write(b"x")
+        for p in (mock.patch.object(server, "ROOT", self.tmp.name), mock.patch.dict(live.logs, clear=True), mock.patch.dict(live.runs, clear=True), mock.patch.dict(live.moved, clear=True),
+                  mock.patch.object(live.moments, "recordings", lambda: [("C:/Videos/roll.mp4", 0)])):
+            p.start(); self.addCleanup(p.stop)
+        self.me = {"clip": self.CHAT, "token": "t", "job": None, "ids": {}, "heard": [], "edits": 0, "on": True, "opened": {}, "rules_warnings": [], "path": None}
+        live.runs[self.CHAT] = self.me
+        live.note(self.CHAT, kind="ask", text="use https://x.com/a", job=None)
+
+    def test_the_chat_moves_to_the_clip_it_makes(self):
+        with self.assertRaisesRegex(ValueError, "no clip in this chat"):
+            live.use(self.me, "edit", {"action": "flash", "start": 1})
+        said = live.use(self.me, "source", {"action": "copy", "clip": "camp/work/one.json"})[0]["text"]
+        new = "camp/work/one-2.json"
+        self.assertIn("Timeline now", said)
+        self.assertEqual((self.me["clip"], list(live.runs), live.status(self.CHAT, 0)), (new, [new], {"moved": new}))
+        self.assertEqual([e["kind"] for e in live.logs[new]], ["ask", "clip"])
+        live.use(self.me, "edit", {"action": "sound", "start": 2, "name": "pop", "why": "x"})
+        self.assertEqual((len(server.load(server.find(new))["sfx"]), len(server.load(server.find("camp/work/one.json"))["sfx"])), (2, 1))   # the first clip stays as it was
+        with self.assertRaisesRegex(ValueError, "New chat"):
+            live.use(self.me, "source", {"action": "copy", "clip": new})
+
+    def test_only_videos_the_user_has_or_wrote(self):
+        make = {"action": "make", "start": 1, "end": 21, "title": "T", "template": "roblox", "creator": "C", "facecam": False, "bar": ["A", "B"]}
+        with mock.patch.object(live.moments, "background") as go, mock.patch.object(live.moments, "check_link", lambda v: v):
+            for video in ("", "https://x.com/b", "C:/Windows/x.mp4"):
+                with self.assertRaisesRegex(ValueError, "the user wrote"):
+                    live.source(self.me, {**make, "video": video})
+            for wrong, why in (({"end": 3}, "5 to 90"), ({"template": "no"}, "Templates"), ({"bar": []}, "give bar"), ({"creator": ""}, "creator"), ({"title": " "}, "title")):
+                with self.assertRaisesRegex(ValueError, why):
+                    live.source(self.me, {**make, "video": "https://x.com/a", **wrong})
+            go.assert_not_called()
+            for video in ("https://x.com/a", "C:\\Videos\\roll.mp4"):
+                live.source(self.me, {**make, "video": video})
+            self.assertEqual(go.call_count, 2)
+
+    def test_another_chats_result_is_not_taken(self):
+        self.me["waiting"] = 1
+        with mock.patch.dict(live.moments.doing, {"state": "done", "started": 2, "clip": "camp/work/one.json"}), self.assertRaisesRegex(ValueError, "Something else"):
+            live.source(self.me, {"action": "status"})
+        self.assertIsNone(self.me["job"])
+
+    def test_chats_work_side_by_side_but_not_endlessly(self):
+        with self.assertRaisesRegex(ValueError, "still working in this chat"):
+            live.start(self.CHAT, None, "again", 1)
+        with self.assertRaisesRegex(ValueError, "what you want to make"):
+            live.start("chat:other-one", None, " ", 1)
+        live.runs.update(a={"token": "a"}, b={"token": "b"})
+        with self.assertRaisesRegex(ValueError, "3 chats"):
+            live.start("chat:other-one", None, "hi", 1)
+        self.assertEqual(live.chats(), [{"id": self.CHAT, "title": "use https://x.com/a"}])
+
+
 FAKE = """import http.client, json, sys, time
 port, token = int(sys.argv[1]), sys.argv[2]
 sys.stdin.read()
@@ -141,7 +209,7 @@ class Run(unittest.TestCase):
         self.srv = server.make(0)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-        live.logs.clear()
+        live.logs.clear(); live.moved.clear()
 
     def tearDown(self):
         live.stop()
@@ -181,7 +249,7 @@ class Run(unittest.TestCase):
     def test_stop_ends_it_and_late_edits_are_refused(self):
         self.go("slow")
         self.until(lambda s: any(e["kind"] == "edit" for e in s["events"]))
-        token, p = live.run["token"], live.run["proc"]
+        token, p = live.runs[self.CLIP]["token"], live.runs[self.CLIP]["proc"]
         self.assertEqual(self.ask("POST", "/api/save", {"clip": self.CLIP, "job": job()})[0], 400)   # no hand edits meanwhile
         self.assertEqual(self.ask("POST", "/api/live", {"clip": self.CLIP, "text": "x"})[0], 400)
         self.ask("POST", "/api/stop", {})

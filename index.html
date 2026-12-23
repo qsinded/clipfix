@@ -55,12 +55,14 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 #chat textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:none}
 #msg{min-height:1.4em;color:var(--dim);text-align:center}
 #modlg{width:min(980px,94vw);max-height:92vh}
+#msg3{display:none;margin:0;color:var(--dim)}.talking #msg3{display:block}
 #moform{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:10px;align-items:end}#moform label{margin:0}
 #mobar{display:flex;gap:10px;align-items:center;margin-bottom:12px}#mobar h2{margin:0;flex:1}
 #mograph{width:100%;height:110px;display:block;margin:12px 0 4px;background:#17191e;border-radius:4px}
 .mo{display:grid;grid-template-columns:32px 118px 1fr auto auto;gap:10px;align-items:center;padding:8px 6px;border-top:1px solid var(--line)}
 .mo b{color:var(--go)}.mo span{color:var(--dim);font-variant-numeric:tabular-nums}.mo p{margin:0}.mo p+p{color:var(--dim);font-size:14px}.mo a{color:var(--go)}
 #first{display:none;grid-row:2/-1;grid-column:1/-1;place-self:center;text-align:center;max-width:520px;padding:20px}#first h2{font-size:22px}#first .main{font-size:17px;padding:10px 18px}
+.talking main>*:not(#chat),.talking header :is(#undo,#redo,#fresh,#render){display:none!important}.talking #chat{display:flex!important;grid-row:2/-1;grid-column:1/-1;border:0;width:min(760px,100%);justify-self:center}.talking #first{display:none}
 .empty #first{display:block}.empty main>*,.empty header :is(#clip,#undo,#redo,#fresh,#moments,#render){display:none!important}
 #keydlg dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px}#keydlg dd{margin:0}kbd{font:inherit;background:#272b33;border:1px solid var(--line);border-radius:4px;padding:1px 7px}
 @media (max-width:900px),(max-height:540px){   /* small window or big zoom: one column that scrolls, nothing is squeezed away */
@@ -70,7 +72,8 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 </style>
 <header>
   <h1>Clip Fixer</h1>
-  <select id="clip" aria-label="Clip"></select>
+  <select id="clip" aria-label="Clip or chat"></select>
+  <button id="newchat" title="Start with a conversation: Claude makes the clip from it. Your other clips stay as they are.">New chat</button>
   <button id="moments" title="Paste a stream or video link and find the hyped parts to clip">Find moments</button>
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
   <button id="fresh" title="Go back to the clip as Claude made it. You can undo this.">Start over</button>
@@ -81,7 +84,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <button id="render" class="main">Render</button>
 </header>
 <section id="first" aria-label="Start"><h2>Make your first clip</h2><p>Paste a link to a stream or video. Clip Fixer finds the best moments, and Claude drafts a clip from the one you pick.</p>
-  <p id="need" class="warn" hidden></p><button class="main" id="begin">Find moments</button><p id="msg2" role="status"></p></section>
+  <p id="need" class="warn" hidden></p><button class="main" id="begin">Find moments</button> <button id="firstchat">Start a chat with Claude</button><p id="msg2" role="status"></p></section>
 <main>
 <section id="stage" aria-label="Preview">
   <div id="screen"><canvas id="cv" width="1080" height="1920" role="img" aria-label="Preview of the clip"></canvas><img id="exact" alt="Exact frame" draggable="false" hidden></div>
@@ -117,6 +120,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <section id="chat" aria-label="Talk to Claude">
   <h2>Talk to Claude</h2>
   <div id="log" role="log" aria-label="What Claude did"></div>
+  <p id="msg3" role="status"></p>
   <form id="ask">
     <textarea id="say" rows="3" aria-label="Message to Claude" placeholder="Ask for an edit, talk about a style, or paste a video link and say “make a template like this”. Leave it empty for a full edit."></textarea>
     <button id="send" class="main">Send</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
@@ -209,7 +213,7 @@ function tell(id, t, bad, ticking) {
   if (ticking == null || e.dataset.t != t) e.replaceChildren(t, Object.assign(document.createElement('span'), {ariaHidden: 'true'}))
   e.dataset.t = t; e.className = bad ? 'err' : ''; e.lastChild.textContent = ticking == null ? '' : ' ' + ticking
 }
-const say = (t, bad, ticking) => ['msg', 'msg2'].forEach(id => tell(id, t, bad, ticking))
+const say = (t, bad, ticking) => ['msg', 'msg2', 'msg3'].forEach(id => tell(id, t, bad, ticking))
 
 // ---- editing: every change goes through edit(), so everything can be undone and is saved at once
 const busy = () => { if (live) { draw(); say('Claude is editing. Press Stop first.', true) } return live }
@@ -242,11 +246,21 @@ async function step(from, to) {
 }
 function show(d) { hush(); seen = d; job = d.job; subs = parse(d.ass); draw() }
 
+const isChat = name => name.startsWith('chat:')
+function placeholder() { $('say').placeholder = document.body.classList.contains('talking') ? 'Tell Claude what you want to make. For example: “Make a clip from my newest Roblox recording” or paste a video link and say what you like about it.' : HINT }
+function openChat(id) {   // a chat without a clip: only the conversation is on screen
+  pause(); seen = job = null; clip = id; sel = null; past = []; future = []; heard = 0
+  if (![...$('clip').options].some(o => o.value == id)) $('clip').prepend(new Option('New chat', id))
+  $('clip').value = id; $('log').replaceChildren(); $('undoall').hidden = true
+  document.body.classList.add('talking'); placeholder(); say(''); $('say').focus(); listen(true)
+}
 async function open(name, fresh) {
+  if (isChat(name)) return openChat(name)
   pause()
   const d = await api(`/api/open?clip=${encodeURIComponent(name)}${fresh ? '&fresh=1' : ''}`)
   if (fresh) return edit(() => { job = d.job })
   if (clip != name) { heard = 0; $('log').replaceChildren(); $('undoall').hidden = true }
+  document.body.classList.remove('talking'); placeholder()
   clip = name; sel = null; past = []; future = []; extra = {}; held = 0
   $('exact').hidden = true
   show(d)
@@ -462,7 +476,7 @@ function follow(o) {
     else { pause(); held = total() - .02 }
   }
 }
-function pause() { playing = false; hush(); video.pause(); Object.values(extra).forEach(v => v.pause()) }
+function pause() { if (!clip) return; playing = false; hush(); video.pause(); Object.values(extra).forEach(v => v.pause()) }
 function toggle() {
   if (playing) { held = now(); return pause() }
   seek(held > total() - .1 ? 0 : held); ac.resume()
@@ -640,6 +654,8 @@ $('tl').addEventListener('pointerdown', e => {
   addEventListener('pointermove', go); addEventListener('pointerup', stop)
 })
 $('play').onclick = toggle
+$('newchat').onclick = $('firstchat').onclick = () => openChat('chat:' + crypto.randomUUID())
+const HINT = $('say').placeholder
 $('undo').onclick = () => step(past, future)
 $('redo').onclick = () => step(future, past)
 $('fresh').onclick = () => open(clip, true).catch(e => say(e.message, true))
@@ -869,13 +885,13 @@ async function listen(old = false) {
     let r
     try { r = await api(`/api/live?clip=${encodeURIComponent(file)}&since=${heard}`) } catch { if (live) say('Clip Fixer stopped. Open it again.', true); live = false; break }
     if (mine != ear) return
-    heard = r.n; live = r.running == file
+    if (r.moved) { await clipList(r.moved); return open(r.moved).catch(e => say(e.message, true)) }   // the chat has its clip now
+    heard = r.n; live = r.running
     for (const e of r.events) hear(e, old)
     if (r.view && !old) show(r.view)
     if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
     $('send').hidden = live; $('stop').hidden = !live; $('say').disabled = live
     if (live) say(r.step + '…', false, Math.round(Date.now() / 1000 - r.started) + 's')
-    else if (r.running) $('send').disabled = true
     else { $('send').disabled = false; break }
     await new Promise(ok => setTimeout(ok, 400))
   }
@@ -884,10 +900,11 @@ function hear(e, old) {
   const log = $('log'), add = (tag, cls, txt) => { const x = document.createElement(tag); x.className = cls; x.textContent = txt; log.append(x); log.scrollTop = log.scrollHeight; return x }
   if (e.kind == 'ask') { add('p', 'ask', e.text); atStart = JSON.stringify(e.job); $('undoall').hidden = true }
   if (e.kind == 'say') add('p', '', e.text)
+  if (e.kind == 'clip') add('p', 'end', e.text)
   if (e.kind == 'style') {
     add('p', 'end', `${e.text}. It is in the Template menu.`)
     if (!setup.styles[e.key]) $('look').add(new Option(e.style.label, e.key))
-    setup.styles[e.key] = e.style; draw()
+    setup.styles[e.key] = e.style; if (seen) draw()
   }
   if (e.kind == 'edit') {
     const b = add('button', 'did', e.what), why = document.createElement('span')
@@ -907,11 +924,11 @@ $('ask').onsubmit = async e => {
   catch (err) { say(err.message, true); $('send').disabled = false }
 }
 $('say').onkeydown = e => { if (e.key == 'Enter' && !e.shiftKey) { e.preventDefault(); $('ask').requestSubmit() } }
-$('stop').onclick = () => api('/api/stop', {}).catch(e => say(e.message, true))
+$('stop').onclick = () => api('/api/stop', {clip}).catch(e => say(e.message, true))
 $('undoall').onclick = () => { $('undoall').hidden = true; edit(() => { job = JSON.parse(atStart) }) }
 $('folder').onclick = () => api('/api/folder', {clip}).catch(e => say(e.message, true))
 addEventListener('keydown', e => {
-  if (!clip || document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox],[type=range]),select,textarea')) return
+  if (!seen || document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox],[type=range]),select,textarea')) return
   const go = {ArrowLeft: -1, ArrowRight: 1}[e.key], ruler = e.target.id == 'ruler'
   if (go && !e.ctrlKey && !e.altKey && !e.target.matches('[type=range]')) { e.preventDefault(); const o = now(); pause(); return seek(o + go * (e.shiftKey ? 1 : .1)) }
   if (ruler && (e.key == 'Home' || e.key == 'End')) { e.preventDefault(); pause(); return seek(e.key == 'Home' ? 0 : total()) }
@@ -924,8 +941,8 @@ addEventListener('keydown', e => {
 })
 
 async function clipList(want) {
-  const list = await api('/api/clips'), groups = {}
-  $('clip').replaceChildren()
+  const [list, chats] = await Promise.all([api('/api/clips'), api('/api/chats')]), groups = {}
+  $('clip').replaceChildren(...chats.map(c => new Option('Chat: ' + c.title, c.id)))
   for (const c of list) {
     if (!groups[c.campaign]) { groups[c.campaign] = Object.assign(document.createElement('optgroup'), {label: c.campaign}); $('clip').append(groups[c.campaign]) }
     groups[c.campaign].append(new Option(`${c.name}: ${c.pov}`, c.clip))
@@ -945,6 +962,7 @@ async function clipList(want) {
     if (!['Arial', 'Georgia'].includes(name)) $('font').add(Object.assign(new Option(name, name), {style: `font-family:"${name}"`}))
     if (f.file) return new FontFace(name, `url("/font/${encodeURIComponent(f.file)}")`).load().then(x => document.fonts.add(x))
   }))
+  if ($('clip').value) document.body.classList.remove('empty')
   if ($('clip').value) await open($('clip').value).catch(e => say(e.message, true))   // the other clips must still work
   else document.body.classList.add('empty')
   paint()

@@ -414,7 +414,7 @@ class Handler(BaseHTTPRequestHandler):
         if post and at == "/api/music":
             return self.reply({"file": add_music(q["name"], q["data"]), "music": music()})
         if post and at == "/api/stop":
-            live.stop()
+            live.stop(q.get("clip"))
             return self.reply({})
         if at == "/api/moments":
             if post and "scan" in q:
@@ -435,6 +435,12 @@ class Handler(BaseHTTPRequestHandler):
         if post and at == "/api/template":
             template.start(q["name"], q["link"], STYLES)
             return self.reply(template.making)
+        if at == "/api/chats":
+            return self.reply(live.chats())
+        if at == "/api/live" and re.fullmatch(r"chat:[\w-]{8,60}", str(q.get("clip"))):   # a chat without a clip yet
+            if post:
+                live.start(q["clip"], None, q.get("text"), self.server.server_address[1])
+            return self.reply(live.status(q["clip"], int(q.get("since", 0))))
         path = find(q.get("clip"))
         if not path:
             return self.reply({"error": "Not found"}, 404)
@@ -448,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
             if post:
                 live.start(q["clip"], path, q.get("text"), self.server.server_address[1])
             return self.reply(live.status(q["clip"], int(q.get("since", 0))))
-        if post and at in ("/api/save", "/api/render") and live.run["clip"] == q["clip"]:
+        if post and at in ("/api/save", "/api/render") and q["clip"] in live.runs:
             raise ValueError("Claude is editing this clip. Press Stop first.")
         if post and at in ("/api/save", "/api/frame", "/api/render"):
             job = fit_pov(q["job"])
@@ -480,7 +486,7 @@ def set_root(folder):
     """Another folder for the clips. The clips in the old one stay there."""
     global ROOT
     folder = os.path.normpath((folder or "").strip().strip('"'))
-    if not os.path.isabs(folder) or live.run["clip"] or render["state"] == "running" or moments.doing["state"] == "running":
+    if not os.path.isabs(folder) or live.runs or render["state"] == "running" or moments.doing["state"] == "running":
         raise ValueError("Wait until Clip Fixer is done, then try again." if os.path.isabs(folder) else "Give the full path of a folder, like D:\\My clips")
     try:
         os.makedirs(folder, exist_ok=True)
