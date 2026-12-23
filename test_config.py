@@ -19,6 +19,15 @@ class Config(unittest.TestCase):
             with open(os.path.join(b, "1")) as f:
                 self.assertEqual((f.read(), sorted(os.listdir(b))), ("mine", ["1", "2"]))
 
+    def test_folders_from_the_settings_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mine, new, own = (os.path.join(tmp, x) for x in ("mine", "new", "own"))
+            os.mkdir(mine); os.mkdir(new)
+            open(os.path.join(new, "sounds.json"), "w").close()
+            with mock.patch.object(config, "settings", {"sounds": mine, "styles": tmp + "/gone"}, create=True):
+                self.assertEqual((config.theirs("sounds", own, new), os.listdir(mine), os.path.exists(own)), (mine, [], False))
+                self.assertEqual((config.theirs("styles", own, new), os.listdir(own)), (own, ["sounds.json"]))
+
     def test_claude_gets_only_the_tools_of_this_app(self):
         with mock.patch.object(config, "claude", return_value="claude.exe"), mock.patch.object(live.subprocess, "Popen") as run:
             live.launch({"token": "abc"}, 99)

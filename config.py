@@ -18,6 +18,13 @@ def copy_new(source, target):
             shutil.copyfile(os.path.join(source, f), os.path.join(target, f))
 
 
+def theirs(key, folder, new):
+    if os.path.isdir(settings.get(key) or ""):
+        return settings[key]
+    copy_new(new, folder)
+    return folder
+
+
 def videos():
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
@@ -89,11 +96,12 @@ if PACKED:
     except OSError:   # for example a USB drive that is not plugged in
         ROOT = os.path.join(videos(), "Clip Fixer")
         os.makedirs(ROOT, exist_ok=True)
-    SKILL, SHEET, SOUNDS = os.path.join(HERE, "clip"), os.path.join(DATA, "my rules.md"), os.path.join(DATA, "sounds")
-    copy_new(os.path.join(HERE, "sounds"), SOUNDS)
-    copy_new(os.path.join(SKILL, "styles"), os.path.join(DATA, "styles"))
+    SKILL = os.path.join(HERE, "clip")
+    SHEET = settings.get("rules") or os.path.join(DATA, "my rules.md")
+    # settings.json can name folders the user already has; nothing is ever added to those
+    SOUNDS, STYLES = (theirs(k, os.path.join(DATA, k), new) for k, new in (("sounds", os.path.join(HERE, "sounds")), ("styles", os.path.join(SKILL, "styles"))))
     copy_new(os.path.join(HERE, "..", "tools", "own"), os.path.join(DATA, "tools"))
-    os.environ.update(CLIP_SOUNDS=SOUNDS, CLIP_STYLES=os.path.join(DATA, "styles"), HF_HOME=os.path.join(DATA, "speech"), HF_HUB_DISABLE_SYMLINKS_WARNING="1", PYTHONUTF8="1",
+    os.environ.update(CLIP_SOUNDS=SOUNDS, CLIP_STYLES=STYLES, HF_HOME=os.path.join(DATA, "speech"), HF_HUB_DISABLE_SYMLINKS_WARNING="1", PYTHONUTF8="1",
                       PATH=os.pathsep.join([os.path.join(DATA, "tools"), os.path.abspath(os.path.join(HERE, "..", "tools")), os.environ["PATH"], os.path.join(HOME, ".local", "bin")]))
     WHISPER = [sys.executable, "-c", "from whisper_ctranslate2.whisper_ctranslate2 import main; main()"]
     SPEECH_NOTE = ". The first time, this also downloads the speech model (150 MB)" if not os.path.isdir(os.path.join(DATA, "speech")) else ""
