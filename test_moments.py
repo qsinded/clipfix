@@ -23,6 +23,16 @@ class Pure(unittest.TestCase):
             with self.assertRaises(ValueError):
                 moments.part_of(bad)
 
+    def test_the_allowed_part_comes_from_the_rules(self):
+        rules = ("SOURCE: twitch 2966101790 xChocoBars 6:00-2:16:00 | 2965886603 JoshSeki 4:42:00-END | 2966088493 Asta 22:52-2:24:20\n"
+                 "SOURCE: Yt 1:00 \u2013 5:00 https://youtu.be/abc-DEF_123\nSOURCE: Two https://kick.com/x/videos/aaaa-bbbb 0:10 to 1:00 and 2:00-3:00\nFORMAT: 0:15-0:45")
+        for link, want in (("https://www.twitch.tv/videos/2966101790?t=1h", ["6:00-2:16:00"]), ("https://www.twitch.tv/videos/2965886603/", ["4:42:00-end"]),
+                           ("https://www.youtube.com/watch?v=abc-DEF_123&t=5", ["1:00-5:00"]), ("https://kick.com/x/videos/aaaa-bbbb", ["0:10-1:00", "2:00-3:00"]),
+                           ("https://www.twitch.tv/videos/296610179", []), ("https://www.youtube.com/watch?v=DEF_123", []), ("C:/a/2966101790", []), ("", []), (None, [])):
+            self.assertEqual(moments.parts_for(link, rules), want, link)
+            for w in want:
+                moments.part_of(w)
+
     def test_windows_that_touch_become_one(self):
         self.assertEqual(moments.merge([[50, 90], [0, 40], [30, 60], [200, 210]]), [[0, 90], [200, 210]])
 

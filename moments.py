@@ -1,7 +1,8 @@
 """Find the hyped moments of a long video or stream from its link, then draft a clip from the one you pick.
 Signals: how loud it gets against the minutes around it, YouTube's "most replayed" graph, and what is said. A scan is kept in <campaign>/scans/."""
-import glob, hashlib, json, os, shutil, tempfile, textwrap, threading, time
+import glob, hashlib, json, os, re, shutil, tempfile, textwrap, threading, time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlsplit
 
 import clip_tools, pov_style
 from template import ask_claude, check_link, key_of, tool
@@ -134,6 +135,17 @@ def part_of(text):
     if b is not None and b - a < 20:
         raise ValueError("The part must end at least 20 seconds after it starts")
     return a, b
+
+
+def parts_for(link, rules):
+    """The time ranges the campaign rules give for this video: those next to its id, on the same line or between two "|"."""
+    u = urlsplit((link or "").strip())
+    name = parse_qs(u.query).get("v", [u.path.rstrip("/").split("/")[-1]])[0]
+    if not u.netloc or len(name) < 6:
+        return []
+    time_ = r"\d+(?::\d\d){1,2}"
+    near = [p for p in re.split(r"[\n|]", rules) if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", p)]
+    return list(dict.fromkeys(f"{a}-{b.lower()}" for p in near for a, b in re.findall(rf"(?i)(?<![\d:])({time_})\s*(?:-|\u2013|\u2014|to)\s*({time_}|end\b)", p)))
 
 
 def clean(found, low, high):

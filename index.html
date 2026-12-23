@@ -586,7 +586,21 @@ async function showScan(name) {
   }))
 }
 async function ask(what) { try { await api('/api/moments', what); watchMoments() } catch (e) { mosay(e.message, true) } }
-$('moform').onsubmit = e => { e.preventDefault(); ask({link: $('molink').value, campaign: $('mocamp').value, part: $('mopart').value, creator: $('mowho').value}) }
+// the allowed part comes from the campaign's rules, but never replaces one typed by hand
+let filled = '', filling = Promise.resolve()
+const fillPart = () => filling = (async () => {
+  const link = $('molink').value.trim(), campaign = $('mocamp').value.trim()
+  const d = link && campaign ? await api('/api/rules?' + new URLSearchParams({campaign, link})) : {rules: '', parts: []}
+  if (link != $('molink').value.trim() || campaign != $('mocamp').value.trim()) return
+  const own = $('mopart').value && $('mopart').value != filled
+  if (!own) $('mopart').value = filled = d.parts.length == 1 ? d.parts[0] : ''
+  if (finding || !d.rules || !/^https?:/.test(link)) return
+  mosay(d.parts.length > 1 ? `The rules allow several parts of this video: ${d.parts.join(', ')}. Search one at a time.`
+    : !d.parts.length ? 'The rules give no time range for this video. Check that you may clip it.'
+    : own && $('mopart').value.replace(/\s/g, '').toLowerCase() != d.parts[0] ? `The rules allow ${d.parts[0]}, but you typed another part.` : `The rules allow ${d.parts[0]} of this video.`)
+})().catch(e => mosay(e.message, true))
+$('molink').onchange = $('mocamp').onchange = fillPart
+$('moform').onsubmit = async e => { e.preventDefault(); await filling; ask({link: $('molink').value, campaign: $('mocamp').value, part: $('mopart').value, creator: $('mowho').value}) }
 async function rulesFor(campaign) {
   if (unsaved) mosay('You have rules here that are not saved yet.')
   else { $('rucamp').value = campaign; if (!finding) mosay('') }
@@ -610,7 +624,7 @@ $('ruform').onsubmit = async e => {
 $('rusave').onclick = async () => {
   try {
     const d = await api('/api/rules', {campaign: $('rucamp').value, save: $('rutext').value})
-    $('rucamp').value = $('mocamp').value = d.campaign; $('rulink').value = ''; unsaved = false; mosay('Saved. Claude follows these rules from now on.')
+    $('rucamp').value = $('mocamp').value = d.campaign; $('rulink').value = ''; unsaved = false; await fillPart(); mosay('Saved. Claude follows these rules from now on.')
     if (clip && seen && clip.split('/')[0] == d.campaign) { const n = await api('/api/open?clip=' + encodeURIComponent(clip)); seen.rules = n.rules; seen.warnings = n.warnings; draw() }
   } catch (e) { mosay(e.message, true) }
 }
