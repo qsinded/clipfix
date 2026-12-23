@@ -7,7 +7,7 @@
 <style>
 :root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#3f7fd9;--sfx:#a565d8;--big:#2f9c78;--bad:#ff8b7a}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:grid;grid-template:auto 1fr auto/minmax(260px,38vh) 1fr;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
+body{margin:0;height:100vh;display:grid;grid-template:auto 1fr auto/minmax(240px,34vh) 1fr minmax(280px,26vw);background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
 header{grid-column:1/-1;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 header b{font-size:17px;margin-right:6px}
 select,input,button{font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
@@ -44,6 +44,12 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel)
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:18px;width:min(480px,92vw)}dialog::backdrop{background:#000a}
 dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top:4px}
 #tpl p{margin:0 0 6px}#tpl a{color:var(--go)}
+#chat{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:8px}
+#log{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}
+#log>*{margin:0;padding:6px 8px;border-radius:6px;overflow-wrap:anywhere;flex:none}
+#log .ask{background:#2c3a52;margin-left:24px}#log .end{color:var(--dim);font-size:13px;padding:0 8px}
+#log .did{background:#222630;border:0;border-left:3px solid var(--go);text-align:left;border-radius:0 6px 6px 0}#log .did span{display:block;color:var(--dim);font-size:13px}
+#chat textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:none}
 #msg{min-height:1.4em;color:var(--dim)}
 </style>
 <header>
@@ -70,6 +76,14 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Sounds</h2><div id="sfxs"></div>
   <h2>Campaign rules</h2><pre id="rules"></pre>
 </section>
+<section id="chat">
+  <h2>Edit with Claude</h2>
+  <div id="log" role="log" aria-label="What Claude did"></div>
+  <form id="ask">
+    <textarea id="say" rows="3" aria-label="What should Claude change?" placeholder="Type what you want, like “cut the slow part” or “make the ending hit harder”. Leave it empty for a full edit in this template."></textarea>
+    <button id="send" class="main">Edit with Claude</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
+  </form>
+</section>
 <footer>
   <div id="tools">
     <button id="addcap">Add caption</button>
@@ -91,7 +105,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <script>
 const $ = id => document.getElementById(id), video = document.createElement('video'), ctx = $('cv').getContext('2d')
 video.preload = 'auto'; video.playsInline = true
-let S, setup, clip, job, seen, subs = [], sel = null, past = [], future = [], extra = {}, sounds = {}, playing = false, held = 0, saving = 0
+let S, setup, clip, job, seen, subs = [], sel = null, past = [], future = [], extra = {}, sounds = {}, playing = false, held = 0, saving = 0, live = false, heard = 0, atStart = null
 const isPov = () => (job.look || 'pov') == 'pov'
 
 // ---- time: the job counts in seconds of the source video; the timeline counts in seconds of the finished clip
@@ -113,7 +127,9 @@ async function api(path, body) {
 const say = (t, bad) => { $('msg').textContent = t; $('msg').className = 'push' + (bad ? ' err' : '') }
 
 // ---- editing: every change goes through edit(), so everything can be undone and is saved at once
+const busy = () => { if (live) { draw(); say('Claude is editing. Press Stop first.', true) } return live }
 async function edit(change) {
+  if (busy()) return
   const before = JSON.stringify(job)
   change(job)
   if (JSON.stringify(job) == before) return
@@ -134,7 +150,7 @@ async function save(before, ok) {
   }
 }
 async function step(from, to) {
-  if (!from.length) return
+  if (!from.length || busy()) return
   const before = JSON.stringify(job), next = from.at(-1)
   job = JSON.parse(next); sel = null
   await save(before, () => { from.pop(); to.push(before) })
@@ -145,12 +161,14 @@ async function open(name, fresh) {
   pause()
   const d = await api(`/api/open?clip=${encodeURIComponent(name)}${fresh ? '&fresh=1' : ''}`)
   if (fresh) return edit(() => { job = d.job })
+  if (clip != name) { heard = 0; $('log').replaceChildren(); $('undoall').hidden = true }
   clip = name; sel = null; past = []; future = []; extra = {}; held = 0
   $('exact').hidden = true
   show(d)
   video.src = media(job.src)
   seek(0)
   say('')
+  listen(heard == 0)
 }
 const media = f => `/media?clip=${encodeURIComponent(clip)}&file=${encodeURIComponent(f)}`
 
@@ -501,9 +519,53 @@ async function watchTemplate() {
   }
   $('newtpl').textContent = 'New template'; $('newtpl').disabled = false
 }
+
+// ---- Claude: the server keeps the log; each edit in it carries the clip as it was right after
+let ear = 0
+async function listen(old = false) {
+  const mine = ++ear, file = clip
+  for (; mine == ear; old = false) {
+    let r
+    try { r = await api(`/api/live?clip=${encodeURIComponent(file)}&since=${heard}`) } catch { if (live) say('Clip Fixer stopped. Open it again.', true); live = false; break }
+    if (mine != ear) return
+    heard = r.n; live = r.running == file
+    for (const e of r.events) hear(e, old)
+    if (r.view && !old) show(r.view)
+    if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
+    $('send').hidden = live; $('stop').hidden = !live; $('say').disabled = live
+    if (live) say(`${r.step}… ${Math.round(Date.now() / 1000 - r.started)}s`)
+    else if (r.running) $('send').disabled = true
+    else { $('send').disabled = false; break }
+    await new Promise(ok => setTimeout(ok, 400))
+  }
+}
+function hear(e, old) {
+  const log = $('log'), add = (tag, cls, txt) => { const x = document.createElement(tag); x.className = cls; x.textContent = txt; log.append(x); log.scrollTop = log.scrollHeight; return x }
+  if (e.kind == 'ask') { add('p', 'ask', e.text); atStart = JSON.stringify(e.job); $('undoall').hidden = true }
+  if (e.kind == 'say') add('p', '', e.text)
+  if (e.kind == 'edit') {
+    const b = add('button', 'did', e.what), why = document.createElement('span')
+    why.textContent = e.why; b.append(why); log.scrollTop = log.scrollHeight
+    if (e.at != null) { b.title = 'Go to this moment'; b.onclick = () => { pause(); seek(e.at + .15) } }
+    if (!old) { past.push(JSON.stringify(job)); future = []; job = e.job; sel = null }
+  }
+  if (e.kind == 'end') {
+    add('p', 'end' + (e.error ? ' err' : ''), e.text || `Finished: ${e.edits} edit${e.edits == 1 ? '' : 's'} in ${e.took}s`)
+    $('undoall').hidden = !e.edits; if (!old) say('')
+  }
+}
+$('ask').onsubmit = async e => {
+  e.preventDefault(); if (live) return
+  $('send').disabled = true
+  try { await api('/api/live', {clip, text: $('say').value, since: heard}); $('say').value = ''; listen() }
+  catch (err) { say(err.message, true); $('send').disabled = false }
+}
+$('say').onkeydown = e => { if (e.key == 'Enter' && !e.shiftKey) { e.preventDefault(); $('ask').requestSubmit() } }
+$('stop').onclick = () => api('/api/stop', {}).catch(e => say(e.message, true))
+$('undoall').onclick = () => { $('undoall').hidden = true; edit(() => { job = JSON.parse(atStart) }) }
 $('folder').onclick = () => api('/api/folder', {clip}).catch(e => say(e.message, true))
 addEventListener('keydown', e => {
-  if (e.target.matches('input:not([type=checkbox],[type=range]),select')) return
+  if (e.target.matches('input:not([type=checkbox],[type=range]),select,textarea')) return
   if (e.key == ' ' && !e.target.matches('button:not(.it),input')) { e.preventDefault(); toggle() }
   else if (e.key == 'Delete') remove()
   else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }

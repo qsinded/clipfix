@@ -1,0 +1,154 @@
+import copy, http.client, json, os, subprocess, sys, tempfile, threading, time, unittest
+from unittest import mock
+
+import server, live
+from test_server import job
+
+
+class Edits(unittest.TestCase):
+    """The test clip plays source 10-20 and 30-40, so clip second 12 is source second 32."""
+    def setUp(self):
+        self.job = job(guests=[{"src": "a.mp4", "at": 100, "start": 12, "end": 35, "cam": [0, 0, 9, 9]}], big=[[15]])
+        self.ids = live.label(self.job)
+
+    def do(self, action, **q):
+        r = live.apply(self.job, self.ids, {"action": action, "why": "x", **q}, q.pop("heard", ()))
+        server.check(self.job, job())
+        return r
+
+    def bad(self, text, action, **q):
+        with self.assertRaisesRegex(ValueError, text):
+            self.do(action, **q)
+
+    def test_times_are_seconds_of_the_finished_clip(self):
+        self.do("sound", start=12, name="pop")
+        self.do("zoom", start=9, end=11, amount=1.3)
+        self.do("flash", start=10, name="red")
+        self.assertEqual((self.job["sfx"][1][0], self.job["zooms"], self.job["flashes"]), (32, [[19, 31, 1.3]], [[30, "red"]]))
+
+    def test_ids_survive_other_edits(self):
+        self.do("caption", start=0, end=0.8, lines=[{"text": "wait"}])
+        self.assertEqual((live.cap_text(self.job["caps"][0]), self.ids["caps"][1]), ("wait", "c1"))
+        self.do("delete", id="c1")
+        self.assertEqual([live.cap_text(c) for c in self.job["caps"]], ["wait"])
+        self.bad("no c1", "delete", id="c1")
+        self.bad("not a sound", "sound", id=self.ids["caps"][0], name="pop")
+
+    def test_caption_words_land_when_they_were_said(self):
+        heard = [(14.1, 0, "Did"), (14.4, 0, "you"), (15.2, 0, "quit")]
+        self.do("caption", start=4, end=6, lines=[{"text": "did you quit"}], heard=heard)
+        self.assertEqual(self.job["caps"][1]["lines"][0][2], [14.1, 14.4, 15.2])
+
+    def test_caption_changes_only_what_is_given(self):
+        self.do("caption", id="c1", hot=True)
+        self.do("caption", id="c1", start=2)
+        self.assertEqual((self.job["caps"][0]["lines"], self.job["caps"][0]["end"], self.job["caps"][0]["hot"]), ([["w", "OH NO", [12, 12.5]]], 14, True))
+        self.do("caption", id="c1", hot=False)
+        self.assertNotIn("hot", self.job["caps"][0])
+
+    def test_overlapping_captions_are_refused(self):
+        self.bad("overlaps c1", "caption", start=2, end=5, lines=[{"text": "x"}])
+
+    def test_trim_moves_the_cut_and_keeps_friends_in_sync(self):
+        self.do("trim", start=1.5, end=6)   # source 11.5-16
+        self.assertEqual(self.job["segs"], [[10, 11.5], [16, 20], [30, 40]])
+        self.assertEqual(self.job["sfx"], [])                 # the boom at 12 was inside
+        self.assertEqual([(g["start"], g["end"], g["at"]) for g in self.job["guests"]], [(16, 20, 104), (30, 35, 108)])
+        self.assertEqual(len(self.job["caps"]), 1)            # half of it is still there
+        self.bad("shorter than 5", "trim", start=0, end=12)
+
+    def test_limits(self):
+        self.bad("between 0 and 20", "sound", start=25, name="pop")
+        self.bad("Sounds:", "sound", start=1, name="nope")
+        self.bad("exactly 2 lines", "bar", lines=[{"text": "one"}])
+        self.bad("Templates:", "template", name="../x")
+        self.bad("{ }", "bar", lines=[{"text": "{\\p1}"}, {"text": "b"}])
+
+
+FAKE = """import http.client, json, sys, time
+port, token = int(sys.argv[1]), sys.argv[2]
+sys.stdin.read()
+def call(tool, **a):
+    c = http.client.HTTPConnection("127.0.0.1", port)
+    c.request("POST", "/mcp/" + token, json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": a}}), {"Content-Type": "application/json"})
+    r = c.getresponse(); return r.status, r.read().decode()
+call("edit", action="sound", start=3, name="pop", why="a face appears")
+call("edit", action="sound", start=99, name="pop", why="too late")
+if sys.argv[3] == "slow":
+    time.sleep(20)
+print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "All done."}]}}), flush=True)
+"""
+
+
+class Run(unittest.TestCase):
+    CLIP = "camp/work/one.json"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        work = os.path.join(self.tmp.name, "camp", "work")
+        os.makedirs(work)
+        self.path = os.path.join(work, "one.json")
+        with open(self.path, "w") as f:
+            json.dump(job(), f)
+        with open(os.path.join(work, "a.mp4"), "wb") as f:
+            f.write(b"x")
+        self.root, server.ROOT = server.ROOT, self.tmp.name
+        self.srv = server.make(0)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        live.logs.clear()
+
+    def tearDown(self):
+        live.stop()
+        self.srv.shutdown(); self.srv.server_close(); server.ROOT = self.root; self.tmp.cleanup()
+
+    def ask(self, method, path, body=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port)
+        c.request(method, path, json.dumps(body) if body is not None else None, {"Content-Type": "application/json"})
+        r = c.getresponse()
+        data = r.read()
+        return r.status, json.loads(data) if data else None
+
+    def go(self, speed):
+        def launch(me, port):
+            return subprocess.Popen([sys.executable, "-c", FAKE, str(port), me["token"], speed], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        p = mock.patch.object(live, "launch", launch)
+        p.start(); self.addCleanup(p.stop)
+        self.assertEqual(self.ask("POST", "/api/live", {"clip": self.CLIP, "text": "add a pop"})[0], 200)
+
+    def until(self, ok):
+        for _ in range(100):
+            s = self.ask("GET", f"/api/live?clip={self.CLIP}&since=0")[1]
+            if ok(s):
+                return s
+            time.sleep(0.05)
+        self.fail(s)
+
+    def test_edits_land_with_a_reason_and_bad_ones_do_not(self):
+        self.go("fast")
+        s = self.until(lambda s: not s["running"])
+        self.assertEqual([e["kind"] for e in s["events"]], ["ask", "edit", "say", "end"])
+        self.assertEqual((s["events"][1]["what"], s["events"][1]["why"], s["events"][3]["error"]), ("Sound: pop", "a face appears", False))
+        self.assertEqual([x[1] for x in s["view"]["job"]["sfx"]], ["boom", "pop"])
+        self.assertEqual([x[1] for x in server.load(self.path)["sfx"]], ["boom", "pop"])
+        self.assertEqual(len(server.read(self.path)["sfx"]), 1)   # the original is untouched
+
+    def test_stop_ends_it_and_late_edits_are_refused(self):
+        self.go("slow")
+        self.until(lambda s: any(e["kind"] == "edit" for e in s["events"]))
+        token, p = live.run["token"], live.run["proc"]
+        self.assertEqual(self.ask("POST", "/api/save", {"clip": self.CLIP, "job": job()})[0], 400)   # no hand edits meanwhile
+        self.assertEqual(self.ask("POST", "/api/live", {"clip": self.CLIP, "text": "x"})[0], 400)
+        self.ask("POST", "/api/stop", {})
+        self.assertIsNotNone(p.wait(5))
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "edit", "arguments": {"action": "flash", "start": 1, "why": "x"}}}
+        self.assertEqual(self.ask("POST", "/mcp/" + token, call)[0], 403)
+        self.assertEqual(self.ask("POST", "/api/save", {"clip": self.CLIP, "job": job()})[0], 200)
+
+    def test_tools_need_the_token(self):
+        for token in ("", "x", "-"):
+            self.assertEqual(self.ask("POST", "/mcp/" + token, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[0], 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

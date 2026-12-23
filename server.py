@@ -7,11 +7,12 @@ from urllib.parse import parse_qs, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 sys.path.insert(0, SKILL)
-import font_info, pov_style, stream_style, template
+import font_info, live, pov_style, stream_style, template
 
 ROOT = "C:/Users/pcx/Videos/clips"
 OURS = (".fix.json", ".render.json", ".frame.json")
 STYLES = pov_style.load_styles()
+live.app = sys.modules[__name__]
 frame_lock, render_lock = threading.Lock(), threading.Lock()
 render = {"state": "idle"}
 
@@ -309,7 +310,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if post:
                 q = json.loads(body)
+            if url.path.startswith("/mcp/"):   # Claude's own calls; the token in the address changes with every request
+                answer = live.mcp(url.path[5:], q) if post else None
+                return self.reply(answer if answer else b"", 200 if answer else 202 if post else 405)
             self.route(url.path, q, post)
+        except PermissionError:
+            self.reply({"error": "Refused"}, 403)
         except (ValueError, KeyError, TypeError, IndexError, AssertionError, RuntimeError, subprocess.CalledProcessError) as e:
             self.reply({"error": str(e) or type(e).__name__}, 400)
         except (ConnectionError, TimeoutError):
@@ -339,6 +345,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
             if at.startswith("/font/") and at[6:] in os.listdir(font_info.HERE):
                 return self.file(os.path.join(font_info.HERE, at[6:]))
+        if post and at == "/api/stop":
+            live.stop()
+            return self.reply({})
         if post and at == "/api/template":
             template.start(q["name"], q["link"], STYLES)
             return self.reply(template.making)
@@ -351,6 +360,12 @@ class Handler(BaseHTTPRequestHandler):
         if not post and at == "/media":
             video = os.path.join(os.path.dirname(path), q.get("file", ""))
             return self.file(video) if q.get("file") in files(read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)
+        if at == "/api/live":
+            if post:
+                live.start(q["clip"], path, q.get("text"), self.server.server_address[1])
+            return self.reply(live.status(q["clip"], int(q.get("since", 0))))
+        if post and at in ("/api/save", "/api/render") and live.run["clip"] == q["clip"]:
+            raise ValueError("Claude is editing this clip. Press Stop first.")
         if post and at in ("/api/save", "/api/frame", "/api/render"):
             job = fit_pov(q["job"])
             check(job, read(path))
@@ -371,6 +386,10 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False   # on Windows, True would let a second copy take the same port
     daemon_threads = True
+
+    def handle_error(self, request, address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):   # a player or Claude hanging up is normal
+            super().handle_error(request, address)
 
 
 def make(port):

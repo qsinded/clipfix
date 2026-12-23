@@ -13,7 +13,7 @@ def outputs():
         try:
             with open(f, encoding="utf8") as h:
                 job = json.load(h)
-        except ValueError:
+        except (ValueError, FileNotFoundError):   # another session may be deleting its test files
             continue
         if f.endswith(".fix.json") or not isinstance(job, dict) or "segs" not in job or "caps" not in job:
             continue

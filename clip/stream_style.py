@@ -5,6 +5,7 @@ What makes them work is the PUNCH: at the punchline the hook goes away, the came
 Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps, words, shift) plus:
   pov, title, ad   the white bar (user's rule: always there; it carries the POV line, creator names and whatever the campaign requires).
          It never leaves the screen. With a bar, `hook` is not drawn. game_x may be [small camera, big camera]
+  bar    height of the white bar (330 if left out; 240 = the user's size)      cam_h  [camera height before the punch, after it]; the gameplay gets the rest
   look   "seam" (JoshSeki: rounded lower case, hook on the seam) | "friends" (xChocoBars: colour per speaker) | "caps" (Jynxzi: tall capitals)
   credit small creator name (campaigns usually need it on screen or in the caption)
   hook   [line, line]; "caps" look: wrap words in *stars* to colour them
@@ -29,8 +30,8 @@ HOOK_COLOURS = ("40FF40", "FFF000")
 
 def layout(job):
     """(top of the picture, camera height before the punch, after it)"""
-    top = BAR if job.get("pov") else 0
-    return (top, *LOOKS[job["look"]].get("cam_h", (700, 886 if top else 980)))
+    top = job.get("bar", BAR) if job.get("pov") else 0
+    return (top, *(job.get("cam_h") or LOOKS[job["look"]].get("cam_h", (700, 886 if top else 980))))
 
 
 def style_of(job):
@@ -93,11 +94,14 @@ def build(job):
     add = lambda layer, a, b, tags, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},T,,0,0,0,,{{{tags}}}{text}")
     case = str.upper if upper else str.lower
     if top:
-        add(5, 0, end, "\\an7\\pos(0,0)\\bord0\\shad0\\p1", f"m 0 0 l 1080 0 1080 {BAR - 6} 700 {BAR + 3} 300 {BAR - 5} 0 {BAR}")
+        add(5, 0, end, "\\an7\\pos(0,0)\\bord0\\shad0\\p1", f"m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}")
+        k0 = top / BAR   # a smaller bar gets smaller text; the lines keep their places in it
+        at = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
+        fs = lambda n: round(n * max(k0, 0.85))   # below this the text is hard to read on a phone
         ink = "\\fnArial\\b1\\1c&H000000&\\bord0.8\\shad0\\3c&H000000&"
         for k, line in enumerate(job["pov"]):
-            add(6, 0, end, f"\\move(540,{142 + 70 * k - BAR},540,{142 + 70 * k},0,280){ink}\\i1\\fs64", line)
-        add(6, 0, end, f"\\move(540,{284 - BAR},540,284,0,280){ink}\\fs48", job["title"] + ("   #ad" if job.get("ad") else ""))
+            add(6, 0, end, f"{at(142 + 70 * k)}{ink}\\i1\\fs{fs(64)}", line)
+        add(6, 0, end, f"{at(284)}{ink}\\fs{fs(48)}", job["title"] + ("   #ad" if job.get("ad") else ""))
     elif job.get("hook"):
         colours, stop = iter(HOOK_COLOURS), o(big[0][0]) if big else end
         for k, line in enumerate(job["hook"]):
