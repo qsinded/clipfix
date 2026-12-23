@@ -846,7 +846,7 @@ async function clipList(want) {
     if (!['Arial', 'Georgia'].includes(name)) $('font').add(Object.assign(new Option(name, name), {style: `font-family:"${name}"`}))
     if (f.file) return new FontFace(name, `url("/font/${encodeURIComponent(f.file)}")`).load().then(x => document.fonts.add(x))
   }))
-  if ($('clip').value) await open($('clip').value)
+  if ($('clip').value) await open($('clip').value).catch(e => say(e.message, true))   // the other clips must still work
   else document.body.classList.add('empty')
   paint()
   if ((await api('/api/render')).state == 'running') watch()

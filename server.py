@@ -182,6 +182,9 @@ def rules_of(path):
 
 def view(job, path):
     """What the page needs to draw the clip: the renderer's own subtitles and its crop boxes."""
+    look = job.get("look", "pov")
+    if look not in STYLES:
+        raise ValueError(f"This clip uses the template “{look}”, which this app does not have. If it is new, close Clip Fixer and open it again.")
     text = (pov_style.build if is_pov(job) else lambda j: stream_style.build(j)[0])(copy.deepcopy(job))
     cam, bar = job.get("cam"), job.get("bar", pov_style.BAR)
     gx = job.get("game_x", 0.5)

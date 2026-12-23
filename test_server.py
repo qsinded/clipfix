@@ -23,6 +23,10 @@ class Rules(unittest.TestCase):
             self.assertIn("Bangers", server.pov_style.build(j))
             self.assertFalse([w for w in server.warnings(j, "") if "sound effects" in w])
 
+    def test_a_missing_template_is_explained(self):
+        with self.assertRaisesRegex(ValueError, "template “gone”"):
+            server.view(job(look="gone"), "x")
+
     def test_good_job_passes(self):
         server.check(job(), job())
 
