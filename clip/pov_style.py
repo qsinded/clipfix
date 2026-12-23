@@ -8,6 +8,7 @@ job: src, keep (optional, 1300 if the source has 3-line captions), segs [[start,
 styles: w (plain white), red, gold, blue, green
 Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off the top, stack the facecam over the gameplay (16:9 source). card/end_line/hold are optional.
 "src_h": source height if not 1080. "ad": true prints #ad in the bar, ONLY when the campaign rules ask for it.
+"no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
@@ -35,6 +36,7 @@ if os.path.isfile(SFX_DIR + "sounds.json"):   # Clip Fixer's download: sounds of
         name = re.sub("[^a-z0-9]+", "-", os.path.splitext(f)[0].lower()).strip("-")[:30]
         if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")) and name and name not in SFX and f not in [v[0] for v in SFX.values()]:
             SFX[name] = (f, 0.0, 0.6)
+MUSIC = SFX_DIR + "music/"   # songs added in Clip Fixer
 # small facecams are blown up 2-3x: remove the stream's compression blocks first (plain filters, no AI)
 DEBLOCK = "deblock=filter=strong:block=8:alpha=0.14:beta=0.09:gamma=0.08:delta=0.06,nlmeans=s=3.5:p=5:r=7"
 STYLES = os.environ.get("CLIP_STYLES") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "styles")   # one file per look: fonts, colours, sizes, and the rules for using it
@@ -132,7 +134,7 @@ def align(caps, heard, segs):
 
 
 def build(job):
-    ev, segs, top = [], job["segs"], job.get("bar", BAR)
+    ev, segs, top = [], job["segs"], bar_of(job)
     keys = KEYED.get(job.get("look"), KEYS)
     k0 = top / BAR   # a smaller bar gets smaller text
     small = lambda size: f"\\fs{round(size * k0)}" if k0 != 1 else ""
@@ -142,10 +144,12 @@ def build(job):
     end = sum(b - a for a, b in segs)
     add = lambda layer, a, b, style, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},,0,0,0,,{text}")
     drop = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
-    add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}{{\\p0}}")
-    for k, line in enumerate(job["pov"]):
+    if top:
+        add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}{{\\p0}}")
+    for k, line in enumerate(job["pov"] if top else []):
         add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}{small(64)}}}{line}")
-    add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
+    if top:
+        add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
     for a, b, tags, shape in flashes(job, top):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for c in job["caps"]:
@@ -181,6 +185,23 @@ def build(job):
         "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"] + ev) + "\n"
 
 
+def bar_of(job):
+    return 0 if job.get("no_bar") else job.get("bar", BAR)
+
+
+def sounds(job, first):
+    """(ffmpeg inputs, filters) for the sfx and music, as [s0], [s1]... Both are [t, name, gain, length, offset]; the last three are optional.
+    Length and offset are seconds of the sound itself; one that is longer than its file starts over."""
+    rows = [(SFX_DIR + SFX[s[1]][0], *SFX[s[1]][1:], s) for s in job.get("sfx", [])] + [(MUSIC + s[1], 0, 1, s) for s in job.get("music", [])]
+    inputs, f = [], ""
+    for k, (file, lead, vol, s) in enumerate(rows):
+        gain, length, offset = [*s[2:], *(1, None, 0)[len(s) - 2:]]
+        cut = f"aloop=loop=-1:size=2147483647,atrim={offset}:{offset + length:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(length - 0.04, 0):.3f}:d=0.04," if length else ""
+        inputs += ["-i", file]
+        f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,{cut}aresample=48000,volume={vol * gain:.3f},adelay={round(out_time(job['segs'], s[0]) * 1000)}:all=1[s{k}];"
+    return inputs, f + "[voice]" + "".join(f"[s{k}]" for k in range(len(rows))) + f"amix=inputs={len(rows) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
+
+
 def fonts_here():
     """ffmpeg's ass filter cannot take C:\\ paths, so the fonts are copied next to the job."""
     os.makedirs("fonts_tmp", exist_ok=True)
@@ -196,7 +217,7 @@ def main(jobfile, out, sound_only=False):
     ass = os.path.splitext(os.path.basename(jobfile))[0] + ".ass"
     open(ass, "w", encoding="utf8").write(build(job))
     parts, f = job["segs"] + ([job["card"]] if "card" in job else []), ""
-    hold, cam, top = job.get("hold", 0), job.get("cam"), job.get("bar", BAR)
+    hold, cam, top = job.get("hold", 0), job.get("cam"), bar_of(job)
     fonts = fonts_here() if job.get("font") else ""
     for i, (a, b) in enumerate(parts):
         if sound_only:
@@ -215,10 +236,11 @@ def main(jobfile, out, sound_only=False):
                 f += (f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS,split[c{n}][g{n}];[c{n}]crop={box},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{n}];"
                       f"[g{n}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{n}];"
                       f"[cc{n}][gg{n}]vstack,pad=1080:1920:0:{top}:black,setsar=1[{name}];")
-        keep = job.get("keep", KEEP)
+        keep = job.get("keep", KEEP) if top else 1920
+        whole = "" if top else ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"   # no bar: the picture fills the screen
         if not cam:
             for n, s, e, z, name in bits:
-                close = f",crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else f",crop=1080:{keep}:0:0"
+                close = f"{whole},crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else whole or f",crop=1080:{keep}:0:0"
                 view = f"{close},pad=1080:1920:0:{top}:black" if i < len(job["segs"]) else ""
                 f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{view},setsar=1[{name}];"
         if len(bits) > 1:
@@ -229,12 +251,9 @@ def main(jobfile, out, sound_only=False):
     if not sound_only:
         f += f"[cv]tpad=stop_mode=clone:stop_duration={hold},ass={ass}{fonts},format=yuv420p[v];"
     f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur={hold}[voice];"
-    sfx, first = job.get("sfx", []), 2 if sound_only else 1  # sound_only: input 1 is the finished video
-    for k, (t, name, *gain) in enumerate(sfx):
-        file, lead, vol = SFX[name]
-        f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,aresample=48000,volume={vol * (gain[0] if gain else 1):.3f},adelay={round(out_time(job['segs'], t) * 1000)}:all=1[s{k}];"
-    f += "[voice]" + "".join(f"[s{k}]" for k in range(len(sfx))) + f"amix=inputs={len(sfx) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
-    inputs = ["-i", job["src"]] + (["-i", out] if sound_only else []) + [x for e in sfx for x in ("-i", SFX_DIR + SFX[e[1]][0])]
+    files, mix = sounds(job, 2 if sound_only else 1)   # sound_only: input 1 is the finished video
+    f += mix
+    inputs = ["-i", job["src"]] + (["-i", out] if sound_only else []) + files
     video = ["-map", "1:v", "-c:v", "copy"] if sound_only else ["-map", "[v]", "-c:v", "libx264", "-preset", "fast", "-crf", "17"]
     tmp = os.path.splitext(out)[0] + ".part.mp4"  # a half-written file never carries the final name
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f, *video, "-map", "[a]", "-c:a", "aac", "-b:a", "192k",

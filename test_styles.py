@@ -60,6 +60,16 @@ class Styles(unittest.TestCase):
         text = stream_style.build(self.job(segs=[[0, 5], [6, 10]], flashes=[[2, "white"], [5.2, "red"], [9.9, "red"]]))[0]
         self.assertEqual([l.split(",")[1:3] for l in text.splitlines() if l.startswith("Dialogue: 1")], [["0:00:02.00", "0:00:02.30"], ["0:00:08.90", "0:00:09.00"]])
 
+    def test_sounds_can_be_cut_and_the_bar_left_out(self):
+        j = self.job(sfx=[[0, "boom"], [1, "ding", 0.5, 2, 0.5]], music=[[0, "a.mp3", 0.3, 5, 1]])
+        files, f = pov_style.sounds(j, 1)
+        self.assertEqual((len(files), files[-1]), (6, pov_style.MUSIC + "a.mp3"))
+        self.assertIn("atrim=0.5:2.500", f); self.assertIn("atrim=1:6.000", f); self.assertIn("amix=inputs=4", f)
+        self.assertNotIn("aloop", f.split("[s0]")[0])
+        pov = {"pov": ["AAA", "BBB"], "title": "TTT", "segs": [[0, 10]], "caps": [{"lines": [["w", "one line", [1, 1.2]]], "end": 3}], "no_bar": True}
+        for text in (pov_style.build(pov), stream_style.build(self.job(look="caps", no_bar=True))[0]):
+            self.assertNotIn("m 0 0 l 1080 0", text); self.assertNotIn("AAA", text)
+
     def test_captions_can_be_moved(self):
         y = lambda text, style: [float(l.split("pos(540,")[1].split(")")[0].split(",")[0]) for l in text.splitlines() if l.startswith("Dialogue: 3,") and "pos(540," in l and f",{style}," in l]
         for big in ([], [[2]]):

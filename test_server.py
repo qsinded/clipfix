@@ -1,4 +1,4 @@
-import copy, http.client, json, os, tempfile, threading, unittest
+import base64, copy, http.client, json, os, subprocess, tempfile, threading, unittest
 from unittest import mock
 
 import server
@@ -27,6 +27,15 @@ class Rules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "template “gone”"):
             server.view(job(look="gone"), "x")
 
+    def test_music_is_added_under_a_safe_new_name(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.pov_style, "MUSIC", tmp + "/music/"):
+            wav = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=0.2", "-f", "wav", "-"], capture_output=True, check=True).stdout
+            data = base64.b64encode(wav).decode()
+            self.assertEqual([server.add_music(n, data) for n in ("..\\..\\My: Song.wav", "my song.mp3", "???")], ["My Song.mp3", "my song 2.mp3", "song.mp3"])
+            with self.assertRaisesRegex(ValueError, "No sound"):
+                server.add_music("x.mp3", base64.b64encode(b"text").decode())
+            self.assertEqual((server.music(), len(os.listdir(tmp + "/music"))), (["My Song.mp3", "my song 2.mp3", "song.mp3"], 3))
+
     def test_good_job_passes(self):
         server.check(job(), job())
 
@@ -50,6 +59,14 @@ class Rules(unittest.TestCase):
         self.bad(zooms=[[11, 12, 1]])
         self.bad(flashes=[[11, "}{"]])
         self.bad(font="Nope")
+        server.check(job(no_bar=True, sfx=[[12, "boom", 1, 0.5, 0.2]]), job())
+        for s in ([12, "boom", 4], [12, "boom", 1, 0], [12, "boom", 1, 1, -1], [12, "boom", "1"], [12, "boom", 1, 1, 0, 0], ["12", "boom"]):
+            self.bad(sfx=[s])
+        self.bad(no_bar="yes")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.pov_style, "MUSIC", tmp + "/"):
+            self.bad(music=[[12, "../boom.mp3", 1, 2, 0]])
+            open(tmp + "/song.mp3", "w").close()
+            server.check(job(music=[[12, "song.mp3", 1, 2, 0]]), job())
         server.check(job(cap_y=960), job())
         for y in (-1, 1921, "960", None, True, float("nan")):
             self.bad(cap_y=y)

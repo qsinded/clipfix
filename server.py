@@ -1,8 +1,8 @@
 """Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
 Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
-import copy, json, math, mimetypes, os, re, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+import base64, copy, json, math, mimetypes, os, re, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import config   # first: it puts the renderers on the path
@@ -28,6 +28,32 @@ def files(job):
     """Every video a job reads."""
     return ([job.get("src")] + [g.get("src") for g in job.get("guests", [])]
             + [w["face"][0] for w in job.get("who", {}).values() if w.get("face")])
+
+
+def music():
+    """The songs that can go on a timeline."""
+    return sorted(f for f in os.listdir(pov_style.MUSIC) if f.endswith(".mp3")) if os.path.isdir(pov_style.MUSIC) else []
+
+
+def add_music(name, data):
+    """Keep the sound of a file the user picked, as an mp3 both the browser and ffmpeg can play. Returns its name."""
+    base = " ".join(re.sub(r"[^\w '&()-]+", " ", os.path.splitext(name)[0]).split())[:60] or "song"
+    os.makedirs(pov_style.MUSIC, exist_ok=True)
+    have, n, new = {f.lower() for f in os.listdir(pov_style.MUSIC)}, 1, base
+    while (new + ".mp3").lower() in have:
+        n += 1
+        new = f"{base} {n}"
+    part = f"{pov_style.MUSIC}{new}.part"
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "in"), "wb") as f:
+            f.write(base64.b64decode(data))
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", os.path.join(tmp, "in"), "-map", "0:a:0", "-ac", "2", "-ar", "48000", "-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3", part], capture_output=True)
+    if r.returncode or not os.path.getsize(part):
+        if os.path.exists(part):
+            os.remove(part)
+        raise ValueError("No sound could be read from this file. Use an MP3, WAV, M4A or a video.")
+    os.replace(part, f"{pov_style.MUSIC}{new}.mp3")
+    return new + ".mp3"
 
 
 def check(job, original):
@@ -63,9 +89,17 @@ def check(job, original):
             need(style in pov_style.KEYS, "Unknown caption colour")
             need(text.split() and len(text.split()) == len(times), f"Caption words and times do not match: {text}")
         need(c["end"] > c["lines"][0][2][0], "A caption ends before it starts")
-    for t, name, *gain in job.get("sfx", []):
-        need(name in pov_style.SFX and t >= 0, f"Unknown sound: {name}")
-        need(not gain or 0 <= gain[0] <= 3, "Sound volume must be between 0 and 300%")
+    songs = music() if job.get("music") else []
+    for s in [*job.get("sfx", []), *job.get("music", [])]:
+        need(2 <= len(s) <= 5 and all(type(x) in (int, float) for x in (s[0], *s[2:])) and s[0] >= 0, "A sound has a wrong time")
+        need(len(s) < 3 or 0 <= s[2] <= 3, "Sound volume must be between 0 and 300%")
+        need(len(s) < 4 or 0.05 <= s[3] <= 3600, "A sound must last at least 0.05 seconds")
+        need(len(s) < 5 or 0 <= s[4] <= 36000, "A sound cannot start before its beginning")
+    for s in job.get("sfx", []):
+        need(s[1] in pov_style.SFX, f"Unknown sound: {s[1]}")
+    for s in job.get("music", []):
+        need(s[1] in songs, f"This song is gone from the music folder: {s[1]}")
+    need(job.get("no_bar") in (None, True), "The white bar is on or off")
     for a, b, z in job.get("zooms", []):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
     for t, name in job.get("flashes", []):
@@ -82,11 +116,13 @@ def warnings(job, rules):
         out.append(f"{effects} sound effects. Pros use 1 to 3 per clip.")
     if job.get("cap_y", 0) > 1500:
         out.append("The captions are very low. The title and buttons of Shorts or TikTok can cover them.")
+    if job.get("no_bar"):
+        out.append("Without the white bar, the creator’s name and #ad are not on the screen. Check that the campaign allows that.")
     at = sorted(pov_style.out_time(job["segs"], f[0]) for f in job.get("flashes", []))
     if any(d - a < 1 for a, d in zip(at, at[3:])):
         out.append("More than 3 flashes in one second can cause seizures. Remove some.")
     for line in rules.splitlines():
-        if "#ad" in line.lower() and "nothing about" not in line.lower() and not job.get("ad"):
+        if "#ad" in line.lower() and "nothing about" not in line.lower() and (not job.get("ad") or job.get("no_bar")):
             out.append(f"#ad is off, and the campaign rules mention it: “{line.strip()[:160]}”")
         # shortcut: plain word match, so it only warns; Claude reads the whole rules file once live editing exists
         if re.search(r"\b(ban|banned|not allowed|don't|do not|no)\b.*\b(caption|subtitle|overlay|edits?\b|editing)", line, re.I):
@@ -186,7 +222,7 @@ def view(job, path):
     if look not in STYLES:
         raise ValueError(f"This clip uses the template “{look}”, which this app does not have. If it is new, close Clip Fixer and open it again.")
     text = (pov_style.build if is_pov(job) else lambda j: stream_style.build(j)[0])(copy.deepcopy(job))
-    cam, bar = job.get("cam"), job.get("bar", pov_style.BAR)
+    cam, bar = job.get("cam"), pov_style.bar_of(job)
     gx = job.get("game_x", 0.5)
     if is_pov(job):
         gx = gx[0] if isinstance(gx, list) else gx
@@ -197,7 +233,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP) if bar else 1920, "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def reversed_crop(text):
@@ -233,7 +269,7 @@ def frame_job(job, t):
         start = max(g["start"], cut[0][0])
         if start < min(g["end"], cut[-1][1]):
             guests.append({**g, "start": start, "at": g["at"] + pov_style.out_time(segs, start) - pov_style.out_time(segs, g["start"])})
-    job.update(segs=cut, guests=guests, sfx=[])
+    job.update(segs=cut, guests=guests, sfx=[], music=[])
     return job, t - first
 
 
@@ -352,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             if at == "/api/clips":
                 return self.reply(clips())
             if at == "/api/setup":
-                return self.reply({"styles": STYLES, "packed": config.PACKED, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
+                return self.reply({"styles": STYLES, "music": music(), "packed": config.PACKED, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
                                    "fonts": {k: {"above": v["above"], "below": v["below"], "file": os.path.basename(v["file"]) if v["file"].startswith(font_info.HERE) else None}
                                              for k, v in font_info.FONTS.items()}})
             if at == "/api/render":
@@ -361,6 +397,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(template.making)
             if at.startswith("/sfx/") and at[5:] in pov_style.SFX:
                 return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
+            if at.startswith("/music/") and unquote(at[7:]) in music():
+                return self.file(pov_style.MUSIC + unquote(at[7:]))
             if at.startswith("/font/") and at[6:] in os.listdir(font_info.HERE):
                 return self.file(os.path.join(font_info.HERE, at[6:]))
         if config.PACKED and at == "/api/settings":
@@ -369,6 +407,8 @@ class Handler(BaseHTTPRequestHandler):
             elif post:
                 set_root(q["clips"])
             return self.reply({"clips": ROOT, "claude": config.claude_state()})
+        if post and at == "/api/music":
+            return self.reply({"file": add_music(q["name"], q["data"]), "music": music()})
         if post and at == "/api/stop":
             live.stop()
             return self.reply({})

@@ -134,7 +134,7 @@ def apply(job, ids, q, heard=()):
         t = to_src(segs, min(moment("start"), total - 0.1), True) if "start" in q or not old else old[0]
         name = q.get("name") or (old and old[1])
         need(name in pov_style.SFX, "Sounds: " + ", ".join(pov_style.SFX))
-        put("sfx", [t, name, q.get("amount", old[2] if old and len(old) > 2 else 1)])
+        put("sfx", [t, name, q.get("amount", old[2] if old and len(old) > 2 else 1), *(old[3:] if old and name == old[1] else [])])
         return f"Sound: {name}", o(t)
 
     if kind in ("big", "zoom"):
@@ -210,7 +210,7 @@ def apply(job, ids, q, heard=()):
         y = q.get("amount", 0)
         job.pop("cap_y", None)
         if y:
-            need(job.get("bar", pov_style.BAR) + 100 <= y <= 1800, f"Captions go between {job.get('bar', pov_style.BAR) + 100} and 1800")
+            need(pov_style.bar_of(job) + 100 <= y <= 1800, f"Captions go between {pov_style.bar_of(job) + 100} and 1800")
             job["cap_y"] = round(y)
         return "Captions moved" if y else "Captions: the template's place", None
     if kind == "font":
@@ -235,7 +235,7 @@ def describe(job, ids):
     o = lambda t: pov_style.out_time(job["segs"], t)
     total = o(job["segs"][-1][1])
     out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}. Captions at: {job.get('cap_y') or 'the place of the template'}.",
-           f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']})"]
+           f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']}){' - turned OFF by the user' if job.get('no_bar') else ''}"]
     if job.get("cam"):
         high = job.get("src_h", 1080)
         out.append(f"Framing: cam {job['cam']} in a {round(high * 16 / 9)}x{high} picture, game_x {job.get('game_x', 0.5)}")
@@ -246,6 +246,7 @@ def describe(job, ids):
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
     out += [f"{i} flash {o(f[0]):.2f}: {f[1]}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
+    out += [f"music (the user's, you cannot change it) {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 else total:.2f}: {s[1]}" for s in job.get("music", [])]
     return "\n".join(out)
 
 

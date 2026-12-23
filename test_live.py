@@ -63,6 +63,11 @@ class Edits(unittest.TestCase):
         self.bad("inside the 1920x1080", "framing", cam=[1800, 0, 400, 300])
         self.bad("Give cam", "framing")
 
+    def test_changing_a_cut_sound_keeps_its_cut(self):
+        self.job["sfx"][0][2:] = [1, 0.7, 0.2]
+        self.do("sound", id="s1", amount=0.5)
+        self.assertEqual(self.job["sfx"][0][2:], [0.5, 0.7, 0.2])
+
     def test_limits(self):
         self.bad("between 0 and 20", "sound", start=25, name="pop")
         self.bad("Sounds:", "sound", start=1, name="nope")

@@ -5,6 +5,7 @@ What makes them work is the PUNCH: at the punchline the hook goes away, the came
 Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps, words, shift) plus:
   pov, title, ad   the white bar (user's rule: always there; it carries the POV line, creator names and whatever the campaign requires).
          It never leaves the screen. With a bar, `hook` is not drawn. game_x may be [small camera, big camera]
+  no_bar true = no white bar: camera and gameplay fill the screen
   bar    height of the white bar (330 if left out; 240 = the user's size)      cam_h  [camera height before the punch, after it]; the gameplay gets the rest
   look   "seam" (JoshSeki: rounded lower case, hook on the seam) | "friends" (xChocoBars: colour per speaker) | "caps" (Jynxzi: tall capitals)
   credit small creator name (campaigns usually need it on screen or in the caption)
@@ -12,6 +13,7 @@ Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps,
   big    [[start, end], ...] times when the camera is large. The hook goes away at the first one. Omit end = to the end of the clip
   who    {"josh": {"color": "RRGGBB", "face": [file, second, [x,y,w,h]]}}; a caption with "who": "josh" gets that colour and round face
   guests [{"src": file, "at": source second in that file for start, "start": t, "end": t, "cam": [x,y,w,h]}] friends' cameras, bottom half
+  music  songs from the sounds folder's music folder, [t, file, volume, length, offset] like sfx
   sfx    1-3 only: boom on the punch, pop when a face or message appears
   cap_y  middle of every caption, in pixels from the top (0-1920). Left out: the look decides
   zooms, flashes, font   as in pov_style.py; a zoom punches in on the camera
@@ -20,7 +22,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, SFX, SFX_DIR, align, flashes, fonts_here, load_styles, out_time, splits, ts, zoom_at, zoomed
+from pov_style import BAR, DEBLOCK, align, bar_of, flashes, fonts_here, load_styles, out_time, sounds, splits, ts, zoom_at, zoomed
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -31,7 +33,7 @@ HOOK_COLOURS = ("40FF40", "FFF000")
 
 def layout(job):
     """(top of the picture, camera height before the punch, after it)"""
-    top = job.get("bar", BAR) if job.get("pov") else 0
+    top = bar_of(job) if job.get("pov") else 0
     return (top, *(job.get("cam_h") or LOOKS[job["look"]].get("cam_h", (700, 886 if top else 980))))
 
 
@@ -195,12 +197,9 @@ def main(jobfile, out):
     for i, (a, b) in enumerate(job["segs"]):
         f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
     f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000[voice];"
-    sfx = job.get("sfx", [])
-    for k, (t, name, *gain) in enumerate(sfx):
-        file, lead, vol = SFX[name]
-        inputs += ["-i", SFX_DIR + file]
-        f += f"[{n + k}:a]atrim={lead},asetpts=PTS-STARTPTS,aresample=48000,volume={vol * (gain[0] if gain else 1):.3f},adelay={round(o(t) * 1000)}:all=1[s{k}];"
-    f += "[voice]" + "".join(f"[s{k}]" for k in range(len(sfx))) + f"amix=inputs={len(sfx) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
+    files, mix = sounds(job, n)
+    inputs += files
+    f += mix
     fonts_here()
     tmp = os.path.splitext(out)[0] + ".part.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f, "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "fast",

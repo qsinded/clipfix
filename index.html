@@ -5,7 +5,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2315171b'/%3E%3Crect x='7' y='4' width='18' height='24' rx='3' fill='%23ffd23f'/%3E%3Crect x='7' y='4' width='18' height='6' rx='3' fill='%23fff'/%3E%3Cpath d='M13 13v10l8-5z' fill='%2315171b'/%3E%3C/svg%3E">
 <title>Clip Fixer</title>
 <style>
-:root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#2f6bc4;--sfx:#8a4bc0;--big:#1f7a5c;--bad:#ff8b7a}
+:root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#2f6bc4;--sfx:#8a4bc0;--music:#a8407c;--big:#1f7a5c;--bad:#ff8b7a}
 *{box-sizing:border-box}
 main{display:contents}
 body{margin:0;height:100vh;display:grid;grid-template:"top top top" auto "chat side see" minmax(0,1fr) "time time see" auto/minmax(270px,25vw) minmax(0,1fr) clamp(324px,min(30vw,(100vh - 160px)*9/16),560px);background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
@@ -33,13 +33,14 @@ button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
 .warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
 pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;margin:0}
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
+#snd,#mus{max-width:150px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-#tl{position:relative;height:168px;margin-left:86px;touch-action:none;user-select:none}
+#tl{position:relative;height:196px;margin-left:86px;touch-action:none;user-select:none}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
 .it.sel{outline:2px solid var(--go);z-index:2}
-.it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff5}
+.it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff5}.it i.from{right:auto;left:0}
 #head{position:absolute;top:0;bottom:0;width:2px;background:var(--go);pointer-events:none;z-index:3}
 #ruler{position:absolute;left:0;right:0;top:0;height:20px;cursor:pointer;color:var(--dim);font-size:14px}
 #ruler span{position:absolute;transform:translateX(-50%)}
@@ -91,8 +92,10 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div id="tools">
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
+    <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
     <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button>
     <span id="picked" class="push"></span>
+    <button id="split" title="Cut the selected sound or song in two at the yellow line (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
   </div>
   <div id="tl"></div>
@@ -100,6 +103,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <section id="side" aria-label="Clip settings">
   <div id="warn"></div>
   <h2>White bar</h2>
+  <label class="tick"><input type="checkbox" id="baron"> Use the white bar on this clip</label>
   <div class="bar"><label>Line 1<input id="p0"></label><label>Line 2<input id="p1"></label><label>Creator<input id="title"></label>
   <label class="tick"><input type="checkbox" id="ad"> Show #ad (only if the campaign asks)</label></div>
   <h2>Look</h2>
@@ -107,7 +111,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Captions</h2>
   <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>or drag them up and down in the preview</span></div>
   <div id="caps"></div>
-  <h2>Sounds</h2><div id="sfxs"></div>
+  <h2>Sounds and music</h2><div id="sfxs"></div>
   <h2>Campaign rules</h2><p><button id="ruopen">Read rules from a link</button></p><pre id="rules"></pre>
 </section>
 <section id="chat" aria-label="Edit with Claude">
@@ -162,6 +166,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends.</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom or color</dd>
+    <dt><kbd>S</kbd></dt><dd>Split the selected sound or song at the yellow line</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
     <dt><kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Make everything bigger / smaller</dd>
@@ -235,7 +240,7 @@ async function step(from, to) {
   job = JSON.parse(next); sel = null
   await save(before, () => { from.pop(); to.push(before) })
 }
-function show(d) { seen = d; job = d.job; subs = parse(d.ass); draw() }
+function show(d) { hush(); seen = d; job = d.job; subs = parse(d.ass); draw() }
 
 async function open(name, fresh) {
   pause()
@@ -370,7 +375,7 @@ function paint() {
     const gh = 1920 - bar - box.h, gw = (sh - gy) * 1080 / gh
     pic(video, near(box.cam), 0, bar, 1080, box.h)
     pic(video, [(video.videoWidth - gw) * box.gx, gy, gw, sh - gy], 0, bar + box.h, 1080, gh)
-  } else pic(video, near([0, 0, 1080, seen.keep]), 0, bar, 1080, seen.keep)
+  } else pic(video, near(bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920)), 0, bar, 1080, seen.keep)
   if (!isPov()) {
     const live = (job.guests || []).filter(g => t >= g.start && t < g.end)
     live.forEach((g, i) => { const w = 1080 / live.length, y = bar + box.h; pic(side(g.src, g.at + o - toOut(g.start), 'g' + job.guests.indexOf(g)), fit(g.cam, w, 1920 - y), i * w, y, w, 1920 - y) })
@@ -393,39 +398,62 @@ function paint() {
 }
 
 // ---- playing
-let seg = 0, last = 0
+let seg = 0
+const ac = new AudioContext(), bufs = {}, isSong = s => s[1].startsWith('song-')
+let singing = {}   // what sounds now: started, stopped and kept in time by sing()
+const known = (row, s) => row == 'music' ? {url: '/music/' + encodeURIComponent(s[1]), lead: 0, vol: 1} : {url: '/sfx/' + s[1], ...setup.sfx[s[1]]}
+function heardOf(row, s) {   // the decoded sound and how long it is, or nothing while it loads
+  const k = known(row, s), b = bufs[k.url]
+  if (!b) { bufs[k.url] = {}; loadSound(k.url).then(() => job && draw(), () => say(`This sound cannot be played: ${s[1]}`, true)) }
+  return b?.buffer && {...k, buffer: b.buffer, body: b.buffer.duration - k.lead}
+}
+async function loadSound(url) { const r = await fetch(url); if (!r.ok) throw Error(); (bufs[url] ||= {}).buffer = await ac.decodeAudioData(await r.arrayBuffer()) }
+const allSounds = () => ['sfx', 'music'].flatMap(row => (job[row] || []).map((s, i) => ({row, i, s})))
+function span(row, s) {   // where a sound plays, in seconds of the finished clip
+  const a = toOut(s[0]), len = s[3] ?? heardOf(row, s)?.body
+  return {a, z: len == null ? undefined : Math.min(a + len, total())}
+}
+function hush() { for (const x of Object.values(singing)) x.src.stop(); singing = {} }
+function sing(o) {
+  for (const {row, i, s} of allSounds()) {
+    const key = row + i, h = heardOf(row, s), {a, z} = span(row, s), on = h && o >= a && o < z - .01, was = singing[key]
+    if (was && (!on || Math.abs(ac.currentTime - was.at - (o - a)) > .35)) { was.src.stop(); delete singing[key] }
+    if (!on || singing[key]) continue
+    const src = ac.createBufferSource(), gain = ac.createGain(), from = (s[4] || 0) + o - a
+    src.buffer = h.buffer; gain.gain.value = h.vol * (s[2] ?? 1); src.connect(gain).connect(ac.destination)
+    if (s[3] != null) Object.assign(src, {loop: true, loopStart: h.lead, loopEnd: h.buffer.duration})   // longer than its file: it starts over
+    src.start(0, h.lead + from % h.body, z - o); singing[key] = {src, at: ac.currentTime - (o - a)}
+  }
+}
 const now = () => playing && !video.seeking ? Math.min(toOutIn(seg, video.currentTime), total()) : held
 function toOutIn(i, t) { let at = 0; for (let k = 0; k < i; k++) at += job.segs[k][1] - job.segs[k][0]; return at + Math.max(t - job.segs[i][0], 0) }
 function seek(o) {
-  held = Math.min(Math.max(o, 0), total() - .02); last = held
+  held = Math.min(Math.max(o, 0), total() - .02); hush()
   const t = toSrc(held); seg = Math.max(job.segs.findIndex(([a, b]) => t >= a && t <= b), 0)
   video.currentTime = t; $('exact').hidden = true
 }
 function follow(o) {
   if (video.seeking) return
-  for (const [t, name, gain = 1] of job.sfx || []) {
-    const at = toOut(t)
-    if (at >= last && at < o) { const s = new Audio('/sfx/' + name), {lead, vol} = setup.sfx[name]; s.volume = Math.min(vol * gain, 1); s.currentTime = lead; s.play() }
-  }
-  last = held = o
+  sing(o)
+  held = o
   if (video.currentTime >= job.segs[seg][1] - .01 || video.ended) {
     if (seg + 1 < job.segs.length) { seg++; held = toOutIn(seg, job.segs[seg][0]); video.currentTime = job.segs[seg][0]; if (video.paused) video.play() }
     else { pause(); held = total() - .02 }
   }
 }
-function pause() { playing = false; video.pause(); Object.values(extra).forEach(v => v.pause()) }
+function pause() { playing = false; hush(); video.pause(); Object.values(extra).forEach(v => v.pause()) }
 function toggle() {
   if (playing) { held = now(); return pause() }
-  seek(held > total() - .1 ? 0 : held)
+  seek(held > total() - .1 ? 0 : held); ac.resume()
   video.play().then(() => playing = true, e => say('This video cannot play here: ' + e.message, true))
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], big: ['Big camera', 80], zooms: ['Zooms', 108], flashes: ['Flashes', 136]}
+const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], music: ['Music', 80], big: ['Big camera', 108], zooms: ['Zooms', 136], flashes: ['Flashes', 164]}
 function items() {
   return [
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
-    ...(job.sfx || []).map((s, i) => ({row: 'sfx', i, a: s[0], name: s[1], colour: 'var(--sfx)'})),
+    ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
@@ -444,13 +472,14 @@ function draw() {
   let at = 0
   for (const [a, b] of job.segs.slice(0, -1)) { at += b - a; tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
   for (const it of items()) {
-    const a = toOut(it.a), e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: ROWS[it.row][1] + 1 + 'px', background: it.colour, ...(it.z ? {width: Math.max((toOut(it.z) - a) / T * 100, .6) + '%'} : {})}, it.name)
+    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = ROWS[it.lane || it.row], e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: lane[1] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
-    e.setAttribute('aria-label', `${it.name}, ${ROWS[it.row][0]}, ${fmt(a)}${it.z ? ' to ' + fmt(toOut(it.z)) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
-    if (it.z) e.append(el('i', '', {}))
+    e.setAttribute('aria-label', `${it.name}, ${lane[0]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
+    if (z) e.append(el('i', '', {}))
+    if (it.end) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) } }
-    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || it.z) edit(() => move(it, d, ev.shiftKey)) } }
+    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
     tl.append(e)
   }
   tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
@@ -472,11 +501,13 @@ function draw() {
     b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.dataset.key = `x.${row}.${i}`; b.onclick = () => remove({row, i})
     return b
   }
-  $('sfxs').replaceChildren(...(job.sfx || []).map((s, i) => {
-    const row = el('div', 'row' + (sel?.row == 'sfx' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(s[0]))), end = el('div', '', {})
-    t.title = 'Go to this sound'; t.dataset.key = `go.sfx.${i}`
-    t.onclick = () => { pause(); seek(toOut(s[0])); sel = {row: 'sfx', i}; draw() }
-    end.append(cross('sfx', i, s[1])); row.append(t, el('div', '', {padding: '6px 0'}, s[1]), end)
+  $('split').disabled = !['sfx', 'music'].includes(sel?.row); $('baron').checked = !job.no_bar
+  for (const id of ['p0', 'p1', 'title', 'ad']) $(id).disabled = !!job.no_bar
+  $('sfxs').replaceChildren(...allSounds().map(({row: kind, i, s}) => {
+    const row = el('div', 'row' + (sel?.row == kind && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(s[0]))), end = el('div', '', {})
+    t.title = 'Go to this sound'; t.dataset.key = `go.${kind}.${i}`
+    t.onclick = () => { pause(); seek(toOut(s[0])); sel = {row: kind, i}; draw() }
+    end.append(cross(kind, i, s[1])); row.append(t, el('div', '', {padding: '6px 0'}, s[1].replace(/\.mp3$/, '')), end)
     return row
   }))
   for (const b of $('place').children) if (b.dataset.to != null) { const on = b.dataset.to ? job.cap_y == spots[b.dataset.to]() : job.cap_y == null; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) }
@@ -526,8 +557,8 @@ function picked(el) {
     Object.assign(v, {type: 'range', min: 105, max: 160, step: 5, value: job.zooms[it.i][2] * 100}); v.setAttribute('aria-label', 'Zoom amount'); v.dataset.key = 'picked'
     v.onchange = () => edit(() => { job.zooms[it.i][2] = v.value / 100 }); p.append(v)
   }
-  if (it.row == 'sfx') {
-    const s = job.sfx[it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round((s[2] ?? 1) * 100)}%`)
+  if (it.row == 'sfx' || it.row == 'music') {
+    const s = job[it.row][it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round((s[2] ?? 1) * 100)}%`)
     Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: (s[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Sound volume'); v.dataset.key = 'picked'
     v.oninput = () => pct.textContent = ` ${v.value}%`
     v.onchange = () => edit(() => { s[2] = v.value / 100 })
@@ -543,6 +574,13 @@ function retype(i, k, value) {
 }
 function move(it, d, edge) {   // d in seconds of the finished clip
   const T = total(), put = t => round(toSrc(Math.min(Math.max(toOut(t) + d, 0), T)))
+  const s = job[it.row][it.i], h = (it.row == 'sfx' || it.row == 'music') && edge && heardOf(it.row, s)
+  if (h) {   // cut or extend a sound; s = [time, name, volume, length, where in the sound it starts]
+    const {a, z} = span(it.row, s), from = s[4] || 0, by = edge == 'from' ? Math.min(Math.max(d, -from, -a), z - a - .1) : Math.min(Math.max(d, .1 - (z - a)), T - z)
+    s[2] ??= 1; s[4] = from
+    if (edge == 'from') { s[0] = round(toSrc(a + by)); s[3] = round(z - a - by); s[4] = round(from + by) } else s[3] = round(z - a + by)
+    return
+  }
   if (!it.z) { job[it.row][it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
   if (edge) {
     const min = it.row == 'caps' ? Math.max(...job.caps[it.i].lines.flatMap(l => l[2])) + .1 : it.a + .2, z = round(Math.max(put(it.z), min))
@@ -557,10 +595,10 @@ function move(it, d, edge) {   // d in seconds of the finished clip
 }
 function grab(ev, it, e) {
   if (ev.button) return
-  const edge = ev.target.tagName == 'I', x0 = ev.clientX, px = $('tl').clientWidth, left = e.offsetLeft, width = e.offsetWidth
+  const edge = ev.target.tagName == 'I' && (ev.target.className || 'end'), x0 = ev.clientX, px = $('tl').clientWidth, left = e.offsetLeft, width = e.offsetWidth
   let d = 0
   e.setPointerCapture(ev.pointerId)
-  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; edge ? e.style.width = Math.max(width + d, 6) + 'px' : e.style.left = left + d + 'px' }
+  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px' }
   e.onpointercancel = () => { e.onpointermove = null; draw() }
   e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; edit(() => move(it, d / px * total(), edge)); draw() }
 }
@@ -587,6 +625,33 @@ $('look').onchange = () => edit(() => { job.look = $('look').value })
 for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v], ['title', v => job.title = v]]) $(id).onchange = () => edit(() => set($(id).value.trim()))
 $('ad').onchange = () => edit(() => { $('ad').checked ? job.ad = true : delete job.ad })
 $('addsfx').onclick = () => edit(() => { (job.sfx ||= []).push([round(toSrc(now())), $('snd').value]); sel = {row: 'sfx', i: job.sfx.length - 1} })
+function split() {
+  if (!['sfx', 'music'].includes(sel?.row)) return
+  const {row, i} = sel, s = job[row][i], {a, z} = span(row, s), o = now()
+  if (!(o > a + .05 && o < z - .05)) return say('Put the yellow line inside the sound first, then split.', true)
+  pause()
+  edit(() => { const from = s[4] || 0; job[row].splice(i, 1, [s[0], s[1], s[2] ?? 1, round(o - a), from], [round(toSrc(o)), s[1], s[2] ?? 1, round(z - o), round(from + o - a)]); sel = {row, i: i + 1} })
+}
+$('split').onclick = split
+$('baron').onchange = () => edit(() => { $('baron').checked ? delete job.no_bar : job.no_bar = true })
+function songList(files, want) { $('mus').replaceChildren(...files.map(f => new Option(f.replace(/\.mp3$/, ''), f)), new Option('From this PC…', '')); $('mus').value = want ?? files[0] ?? '' }
+async function addSong(file) {
+  try { if (!bufs['/music/' + encodeURIComponent(file)]?.buffer) await loadSound('/music/' + encodeURIComponent(file)) } catch { return say('This song cannot be played', true) }
+  const o = now() > total() - .5 ? 0 : now(), {body} = heardOf('music', ['', file])
+  await edit(() => { (job.music ||= []).push([round(toSrc(o)), file, .3, round(Math.min(body, total() - o)), 0]); sel = {row: 'music', i: job.music.length - 1} })
+}
+$('addmus').onclick = () => { pause(); $('mus').value ? addSong($('mus').value) : $('musfile').click() }
+$('musfile').onchange = async () => {
+  const f = $('musfile').files[0]; $('musfile').value = ''
+  if (!f || busy()) return
+  if (f.size > 200e6) return say('This file is too big. Use one under 200 MB.', true)
+  $('addmus').disabled = true; say('Adding the music…')
+  try {
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f) })
+    const d = await api('/api/music', {name: f.name, data}); songList(d.music, d.file); await addSong(d.file)
+  } catch (e) { say(e.message, true) }
+  $('addmus').disabled = false
+}
 $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
 $('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
 $('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
@@ -820,6 +885,7 @@ addEventListener('keydown', e => {
   if (ruler && (e.key == 'Home' || e.key == 'End')) { e.preventDefault(); pause(); return seek(e.key == 'Home' ? 0 : total()) }
   if (e.key == '?') return $('keydlg').showModal()
   if (e.key == ' ' && !e.target.matches('button:not(.it),input')) { e.preventDefault(); toggle() }
+  else if (e.key.toLowerCase() == 's' && !e.ctrlKey && !e.altKey && !e.repeat) split()
   else if ((e.key == 'Delete' || e.key == 'Backspace') && !e.repeat) { const [kind, row, i] = (e.target.dataset?.key || '').split('.'); remove(kind == 'tl' ? {row, i: +i} : undefined) }
   else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }
   else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }
@@ -839,6 +905,7 @@ async function clipList(want) {
   const s = setup = await api('/api/setup')
   for (const [k, v] of Object.entries(s.styles)) $('look').add(new Option(v.label, k))
   for (const k of Object.keys(s.sfx)) $('snd').add(new Option(k, k))
+  songList(s.music)
   if (s.packed) { $('setbtn').hidden = false; settings().catch(() => {}) }
   await clipList(new URLSearchParams(location.search).get('clip'))
   $('font').add(new Option('From template', ''))
