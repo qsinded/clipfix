@@ -664,22 +664,24 @@ async function showScan(name) {
   }))
 }
 async function ask(what) { try { await api('/api/moments', what); watchMoments() } catch (e) { mosay(e.message, true) } }
-// the allowed part comes from the campaign's rules, but never replaces one typed by hand
-let filled = '', filling = Promise.resolve()
+// the campaign and the allowed part come from the saved rules that name the video, but never replace what was typed by hand
+let filled = '', folder = '', filling = Promise.resolve()
 const fillPart = () => filling = (async () => {
-  const link = $('molink').value.trim(), campaign = $('mocamp').value.trim()
-  const d = link && campaign ? await api('/api/rules?' + new URLSearchParams({campaign, link})) : {rules: '', parts: []}
-  if (link != $('molink').value.trim() || campaign != $('mocamp').value.trim()) return
+  const link = $('molink').value.trim(), typed = $('mocamp').value.trim(), campaign = typed == folder ? '' : typed
+  const d = link ? await api('/api/rules?' + new URLSearchParams({campaign, link})) : {campaign: '', rules: '', parts: []}
+  if (link != $('molink').value.trim() || typed != $('mocamp').value.trim()) return
+  if (!campaign) $('mocamp').value = folder = d.campaign
   const own = $('mopart').value && $('mopart').value != filled
   if (!own) $('mopart').value = filled = d.parts.length == 1 ? d.parts[0] : ''
-  if (finding || !d.rules || !/^https?:/.test(link)) return
+  if (finding || !/^https?:/.test(link)) return
+  if (!d.rules) return mosay(campaign ? 'This campaign has no saved rules yet. Add them with Campaign rules.' : 'No saved campaign rules name this video. Check that you may clip it.')
   mosay(d.parts.length > 1 ? `The rules allow several parts of this video: ${d.parts.join(', ')}. Search one at a time.`
     : !d.parts.length ? 'The rules give no time range for this video. Check that you may clip it.'
-    : own && $('mopart').value.replace(/\s/g, '').toLowerCase() != d.parts[0] ? `The rules allow ${d.parts[0]}, but you typed another part.` : `The rules allow ${d.parts[0]} of this video.`)
+    : own && $('mopart').value.replace(/\s/g, '').toLowerCase() != d.parts[0] ? `The rules allow ${d.parts[0]}, but you typed another part.` : `The ${d.campaign} rules allow ${d.parts[0]} of this video.`)
 })().catch(e => mosay(e.message, true))
 let named = ''   // the name of the search on screen: not for the next link
 $('mocamp').onchange = fillPart
-$('molink').onchange = () => { if ($('mowho').value == named) $('mowho').value = ''; fillPart() }
+$('molink').oninput = () => { if ($('mowho').value == named) $('mowho').value = ''; fillPart() }
 $('moform').onsubmit = async e => { e.preventDefault(); await filling; ask({link: $('molink').value, campaign: $('mocamp').value, part: $('mopart').value, creator: $('mowho').value}) }
 async function rulesFor(campaign) {
   if (unsaved) mosay('You have rules here that are not saved yet.')

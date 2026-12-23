@@ -139,14 +139,32 @@ def part_of(text):
     return a, b
 
 
-def parts_for(link, rules):
-    """The time ranges the campaign rules give for this video: those next to its id, on the same line or between two "|"."""
+def lines_about(link, rules):
+    """The parts of the campaign rules that name this video by its id: whole lines, or what is between two "|"."""
     u = urlsplit((link or "").strip())
     name = parse_qs(u.query).get("v", [u.path.rstrip("/").split("/")[-1]])[0]
     if not u.netloc or len(name) < 6:
         return []
+    return [p for p in re.split(r"[\n|]", rules) if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", p)]
+
+
+def campaign_of(link):
+    """The campaign whose rules name this video, if there is exactly one."""
+    found = []
+    for c in os.listdir(app.ROOT):
+        try:
+            with open(os.path.join(app.ROOT, c, "rules.txt"), encoding="utf8", errors="replace") as f:
+                if lines_about(link, f.read()):
+                    found.append(c)
+        except OSError:
+            pass
+    return found[0] if len(found) == 1 else ""
+
+
+def parts_for(link, rules):
+    """The time ranges the campaign rules allow for this video: those next to its id."""
     time_ = r"\d+(?::\d\d){1,2}"
-    near = [p for p in re.split(r"[\n|]", rules) if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", p)]
+    near = [p for p in lines_about(link, rules) if not re.search(r"(?i)\b(not|don'?t|don\u2019t|never|banned|except|avoid|skip|exclud\w*|without)\b", p)]   # "do not use 1:00-2:00" is not an allowed part
     return list(dict.fromkeys(f"{a}-{b.lower()}" for p in near for a, b in re.findall(rf"(?i)(?<![\d:])({time_})\s*(?:-|\u2013|\u2014|to)\s*({time_}|end\b)", p)))
 
 

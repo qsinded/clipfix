@@ -377,9 +377,9 @@ class Handler(BaseHTTPRequestHandler):
             if post:
                 brief.start(q["campaign"], q["brief"])
                 return self.reply(moments.doing)
-            folder = moments.folder_of(q["campaign"])
+            folder = moments.folder_of(q["campaign"]) if q.get("campaign") else moments.campaign_of(q.get("link"))
             rules = brief.saved(folder) if folder else ""
-            return self.reply({"rules": rules, "parts": moments.parts_for(q.get("link"), rules)})
+            return self.reply({"campaign": folder, "rules": rules, "parts": moments.parts_for(q.get("link"), rules)})
         if post and at == "/api/template":
             template.start(q["name"], q["link"], STYLES)
             return self.reply(template.making)

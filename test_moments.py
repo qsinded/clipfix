@@ -102,6 +102,22 @@ class Files(unittest.TestCase):
                 moments.get(name)
         self.assertEqual(moments.doing["state"], "idle")
 
+    def test_the_campaign_is_found_from_the_link(self):
+        def rules(camp, text):
+            os.makedirs(os.path.join(self.tmp.name, camp), exist_ok=True)
+            with open(os.path.join(self.tmp.name, camp, "rules.txt"), "w") as f:
+                f.write(text)
+        rules("Camp One", "SOURCE: A 1:00-5:00 https://www.twitch.tv/videos/1234567")
+        rules("two", "https://youtu.be/abcdefghijk\nshared https://www.twitch.tv/videos/7777777")
+        rules("three", "shared https://www.twitch.tv/videos/7777777")
+        for link, want in (("https://www.twitch.tv/videos/1234567?t=1h", "Camp One"), ("https://www.youtube.com/watch?v=abcdefghijk", "two"), ("https://www.twitch.tv/videos/7777777", ""), ("https://www.twitch.tv/videos/9999999", ""), (None, "")):
+            self.assertEqual(moments.campaign_of(link), want, link)
+
+    def test_a_forbidden_part_is_never_the_allowed_one(self):
+        link = "https://youtu.be/abcdefghijk"
+        for text in (f"Do NOT use 13:58 - 15:09 of {link}", f"{link} except 1:00-2:00", f"BANNED: {link} 1:00-2:00", f"{link} don\u2019t clip 1:00-2:00"):
+            self.assertEqual(moments.parts_for(link, text), [], text)
+
     def test_the_name_is_filled_in_unless_given(self):
         for given, claude, want in (("Asta", "Fuslie", "Asta"), ("", " Fuslie {&}  Squeex ", "Fuslie & Squeex"), ("", "", "chan"), ("", "\\", "chan")):
             with mock.patch.object(moments, "fetch", return_value=("T", "chan", 100, "a", [(1, 2, "hi")], [])), mock.patch.object(moments.clip_tools, "loudness", return_value=[-20] * 100), \
