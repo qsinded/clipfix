@@ -5,6 +5,19 @@ import server, live
 from test_server import job
 
 
+class Styles(unittest.TestCase):
+    def test_only_links_the_user_wrote_are_studied(self):
+        me = {"clip": "talk"}
+        live.logs["talk"] = [{"kind": "ask", "text": "make one like https://x.com/a please"}, {"kind": "say", "text": "https://x.com/b"}]
+        with mock.patch.object(live.template, "start") as go:
+            for link in ("", "https://x.com/b"):
+                with self.assertRaisesRegex(ValueError, "Only a link the user"):
+                    live.style(me, {"action": "study", "name": "N", "link": link})
+            live.style(me, {"action": "study", "name": "N", "link": "https://x.com/a"})
+        go.assert_called_once()
+        del live.logs["talk"]
+
+
 class Edits(unittest.TestCase):
     """The test clip plays source 10-20 and 30-40, so clip second 12 is source second 32."""
     def setUp(self):
@@ -67,6 +80,26 @@ class Edits(unittest.TestCase):
         self.job["sfx"][0][2:] = [1, 0.7, 0.2]
         self.do("sound", id="s1", amount=0.5)
         self.assertEqual(self.job["sfx"][0][2:], [0.5, 0.7, 0.2])
+
+    @mock.patch.object(server, "music", lambda: ["song.mp3"])
+    def test_circle_music_level_and_bar(self):
+        self.do("arrow", start=9, end=12, x=300, y=700)
+        self.do("arrow", id=self.ids["marks"][0], y=800)
+        self.do("music", start=12, name="song.mp3")
+        self.do("music", id=self.ids["music"][0], amount=0.5)
+        self.bad("Music on this PC: song.mp3", "music", start=1, name="other.mp3")
+        self.do("level", amount=0.15)
+        self.do("bar", on=False)
+        self.assertEqual((self.job["marks"], self.job["music"], self.job["voice"], self.job["no_bar"]), ([[19, 32, 300, 800]], [[32, "song.mp3", 0.5, 8, 0]], 0.15, True))
+        for text in ("arrow (red circle) 9.00-12.00", "song.mp3, volume 0.5", "15%", "turned OFF"):
+            self.assertIn(text, live.describe(self.job, self.ids))
+        self.do("trim", start=8.5, end=12.5)   # the circle was inside; music that began there plays on
+        self.assertEqual((self.job["marks"], len(self.job["music"])), ([], 1))
+        self.do("level", amount=1)
+        self.do("bar", on=True)
+        self.assertFalse({"voice", "no_bar"} & set(self.job))
+        self.bad("goes between", "arrow", start=1, end=2, x=5)
+        self.bad("between 0", "level", amount=2)
 
     def test_limits(self):
         self.bad("between 0 and 20", "sound", start=25, name="pop")

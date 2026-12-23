@@ -69,6 +69,23 @@ class Ask(unittest.TestCase):
         self.assertIn("new-one", server.stream_style.LOOKS)
         del server.stream_style.LOOKS["new-one"]
 
+    def test_conversation_changes_only_what_it_may(self):
+        styles = json.loads(json.dumps(server.STYLES))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(template, "STYLES", tmp), mock.patch.dict(server.stream_style.LOOKS), mock.patch.dict(server.pov_style.KEYED):
+            key = template.save(None, "Loud One!", "caps", {"font": "Anton", "size": 170, "words": 2, "color": "FFE600"}, styles)
+            self.assertEqual((key, styles[key]["label"], styles[key]["words"], styles[key]["hook_size"]), ("loud-one", "Loud One!", 2, 170))
+            self.assertIs(server.stream_style.LOOKS[key], styles[key])
+            template.save(key, "", None, {"words": None, "rules": "Slow."}, styles)
+            self.assertNotIn("words", styles[key])
+            self.assertEqual(len([f for f in os.listdir(tmp + "/loud-one") if f.startswith("before-")]), 1)
+            bad = [("caps", "", None, {"size": 100}, "own templates"), (None, "X", "nope", {"size": 100}, "needs a base"), (None, "X", "pov", {"size": 100}, "only change its rules"),
+                   (None, "loud one", "caps", {"size": 100}, "name of its own"), (None, "../..", "caps", {"size": 100}, "name of its own"), (None, "X", "caps", {}, "there are none")]
+            bad += [(None, "X", "caps", {k: v}, "cannot be used: " + k) for k, v in (("size", 999), ("size", True), ("color", "red"), ("font", "Nope"), ("label", "x"), ("cam_h", [600]), ("zoom", "2"), ("rules", "x" * 1201))]
+            for k, name, base, changes, why in bad:
+                with self.assertRaisesRegex(ValueError, why):
+                    template.save(k, name, base, changes, styles)
+            self.assertEqual([f for f in os.listdir(tmp) if f.endswith(".json")], ["loud-one.json"])
+
     def test_a_failure_is_shown_and_nothing_is_saved(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(template, "STYLES", tmp), mock.patch.object(template, "study", side_effect=RuntimeError("no video")):
             template.start("bad one", "https://youtu.be/x", {}).join()

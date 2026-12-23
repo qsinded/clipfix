@@ -114,12 +114,12 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Sounds and music</h2><div class="pick"><label>The video’s own sound <input type="range" id="voice" min="0" max="100" step="5"></label><span id="voicepct"></span></div><div id="sfxs"></div>
   <h2>Campaign rules</h2><p><button id="ruopen">Read rules from a link</button></p><pre id="rules"></pre>
 </section>
-<section id="chat" aria-label="Edit with Claude">
-  <h2>Edit with Claude</h2>
+<section id="chat" aria-label="Talk to Claude">
+  <h2>Talk to Claude</h2>
   <div id="log" role="log" aria-label="What Claude did"></div>
   <form id="ask">
-    <textarea id="say" rows="3" aria-label="What should Claude change?" placeholder="Type what you want, like “cut the slow part” or “make the ending hit harder”. Leave it empty for a full edit in this template."></textarea>
-    <button id="send" class="main">Edit with Claude</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
+    <textarea id="say" rows="3" aria-label="Message to Claude" placeholder="Ask for an edit, talk about a style, or paste a video link and say “make a template like this”. Leave it empty for a full edit."></textarea>
+    <button id="send" class="main">Send</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
   </form>
 </section>
 </main>
@@ -884,6 +884,11 @@ function hear(e, old) {
   const log = $('log'), add = (tag, cls, txt) => { const x = document.createElement(tag); x.className = cls; x.textContent = txt; log.append(x); log.scrollTop = log.scrollHeight; return x }
   if (e.kind == 'ask') { add('p', 'ask', e.text); atStart = JSON.stringify(e.job); $('undoall').hidden = true }
   if (e.kind == 'say') add('p', '', e.text)
+  if (e.kind == 'style') {
+    add('p', 'end', `${e.text}. It is in the Template menu.`)
+    if (!setup.styles[e.key]) $('look').add(new Option(e.style.label, e.key))
+    setup.styles[e.key] = e.style; draw()
+  }
   if (e.kind == 'edit') {
     const b = add('button', 'did', e.what), why = document.createElement('span')
     why.textContent = e.why; b.append(why); log.scrollTop = log.scrollHeight

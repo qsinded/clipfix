@@ -41,8 +41,85 @@ Measure the main captions on the stills, not a title bar, watermark or one-off t
 
 rules: how to edit a new clip this way, plain English, at most 900 characters. Cover how it opens, how captions are written and when the accent is used, how often something changes on screen,
 when the camera grows, when it punches in and for how long, what a flash lands on, which sounds land where and how many, how it ends. Describe the method only: do not repeat their lines, jokes, names or channel.
-The other editor can do these: trims, captions, one accent colour, capitals for a shout, enlarging the camera, hard punch-in zooms on the camera, white or red flashes, friends' cameras, and these sounds: {sounds}. A white title bar is always on top of every clip, so leave it out.
+The other editor can do these: trims, captions, one accent colour, capitals for a shout, enlarging the camera, hard punch-in zooms on the camera, white or red flashes, friends' cameras, a red circle with an arrow tapping it, music, turning the video's own sound down for the whole clip, and these sounds: {sounds}. A white title bar is always on top of every clip, so leave it out.
 not_copied: short names of effects in this video that are not in that list (such as slow zooms, shakes, blur transitions, emojis, music). Empty if none."""
+
+
+OURS = ("caps", "friends", "iboclips", "pov", "seam")   # the app's own: existing clips count on them
+BETWEEN = lambda low, high, kind="number": {"type": kind, "minimum": low, "maximum": high}
+FIELDS = {   # what a conversation can change in a template
+    "rules": {"type": "string", "maxLength": 1200, "description": "how to edit a clip in this style: opening, captions, pace, zooms, flashes, sounds, ending"},
+    "font": {"enum": list(FEEL)}, "size": {**BETWEEN(60, 200, "integer"), "description": "caption letters, 1920 high screen"}, "upper": {"type": "boolean"},
+    "words": {**MAYBE(BETWEEN(1, 8, "integer")), "description": "most words on screen at once, null for whole phrases"}, "edge": {**BETWEEN(0, 16, "integer"), "description": "outline thickness"},
+    "color": COLOUR, "edge_color": COLOUR, "accent": MAYBE(COLOUR), "on_seam": {"type": "boolean", "description": "captions on the line between camera and game"},
+    "zoom": MAYBE(BETWEEN(1.05, 1.6)), "flash": MAYBE({"enum": list(pov_style.FLASH)}),
+    "cam_h": {"type": "array", "items": BETWEEN(500, 980, "integer"), "minItems": 2, "maxItems": 2, "description": "height of the camera: normal, enlarged"}}
+
+
+def fits(v, rule):
+    """Whether a value is what FIELDS allows. Claude's answer is checked here, not trusted."""
+    if "anyOf" in rule:
+        return any(fits(v, r) for r in rule["anyOf"])
+    if "enum" in rule:
+        return v in rule["enum"]
+    kind = rule["type"]
+    if kind == "array":
+        return isinstance(v, list) and rule["minItems"] <= len(v) <= rule["maxItems"] and all(fits(x, rule["items"]) for x in v)
+    if kind == "string":
+        return isinstance(v, str) and len(v) <= rule.get("maxLength", 6) and bool(re.fullmatch(rule.get("pattern", r"[\s\S]*"), v))
+    if kind in ("integer", "number"):
+        return type(v) in ((int,) if kind == "integer" else (int, float)) and rule["minimum"] <= v <= rule["maximum"]
+    return {"boolean": type(v) is bool, "null": v is None}[kind]
+
+
+def keep(key, style, styles):
+    """Write a template and make it usable without a restart."""
+    path = os.path.join(STYLES, key + ".json")
+    if os.path.exists(path):
+        os.makedirs(os.path.join(STYLES, key), exist_ok=True)
+        shutil.copyfile(path, os.path.join(STYLES, key, time.strftime("before-%Y%m%d-%H%M%S.json")))
+    with open(path + ".tmp", "w", encoding="utf8") as f:
+        json.dump(style, f, ensure_ascii=False, indent=1)
+    os.replace(path + ".tmp", path)
+    styles[key] = style
+    if "keys" in style:
+        pov_style.KEYED[key] = style["keys"]
+    else:
+        stream_style.LOOKS[key] = style
+
+
+def save(key, name, base, changes, styles):
+    """Change the template `key`, or make a new one called `name` from `base`. Returns its key."""
+    if key in OURS:
+        raise ValueError(f"{styles[key]['label']} is one of the app's own templates. Save it under a new name, with it as the base.")
+    if not key and base not in styles:
+        raise ValueError("A new template needs a base: " + ", ".join(styles))
+    style = json.loads(json.dumps(styles[key or base]))
+    if "keys" in style and set(changes) - {"rules"}:
+        raise ValueError("This kind of template (no facecam) can only change its rules. Its font can be set on the clip itself.")
+    wrong = [k for k, v in changes.items() if k not in FIELDS or not fits(v, FIELDS[k])]
+    if wrong or not changes:
+        raise ValueError(f"These changes cannot be used: {', '.join(wrong) or 'there are none'}")
+    for k, v in changes.items():
+        style[k] = v
+        if v is None:
+            del style[k]
+    if {"font", "size", "upper"} & set(changes):
+        style.update(measure(style["font"], style["size"], style["upper"]))
+    if not key:
+        key = key_of(name)
+        if not key or os.path.exists(os.path.join(STYLES, key + ".json")):
+            raise ValueError("Give the new template a name of its own")
+        style.pop("source", None)
+        style["label"] = name.strip()[:60]
+    keep(key, style, styles)
+    return key
+
+
+def measure(font, size, upper):
+    """Letters per line and line height for a font at a size."""
+    tall, wide, narrow = (FONTS[font][k] for k in ("cap", "up", "low"))
+    return {"limit": int(min(max(1000 / size / (wide if upper else narrow), 8), 26)), "line_h": round(size * tall * (1.27 if upper else 2)), "hook_size": size}
 
 
 def key_of(name):
@@ -62,10 +139,8 @@ def to_style(label, source, a, length, cuts):
     colours = [a["text_color"], a["outline_color"], *([a["accent"]] if a["accent"] else [])]
     if a["font"] not in FEEL or not all(re.fullmatch("[0-9A-Fa-f]{6}", c) for c in colours):
         raise ValueError("Claude's answer had a font or colour that cannot be used. Try again.")
-    tall, wide, narrow = (FONTS[a["font"]][k] for k in ("cap", "up", "low"))
-    size = round(hold(a["letter_height"] * 1920 / tall, 60, 200))
-    style = {"label": label, "source": source, "font": a["font"], "size": size, "hook_size": size, "upper": a["capitals"],
-             "limit": int(hold(1000 / size / (wide if a["capitals"] else narrow), 8, 26)), "line_h": round(size * tall * (1.27 if a["capitals"] else 2)),
+    size = round(hold(a["letter_height"] * 1920 / FONTS[a["font"]]["cap"], 60, 200))
+    style = {"label": label, "source": source, "font": a["font"], "size": size, "upper": a["capitals"], **measure(a["font"], size, a["capitals"]),
              "edge": int(hold(a["outline"] * 1080, 0, 16)),
              "color": a["text_color"].upper(), "edge_color": a["outline_color"].upper(), "on_seam": a["on_seam"],
              "cuts_per_10s": round(cuts / length * 10, 1), "rules": a["rules"][:1200], "not_copied": [x[:60] for x in a["not_copied"][:8]]}
@@ -153,11 +228,7 @@ def start(name, link, styles):
     def work():
         try:
             style = study(name, link, key)
-            path = os.path.join(STYLES, key + ".json")
-            with open(path + ".tmp", "w", encoding="utf8") as f:
-                json.dump(style, f, ensure_ascii=False, indent=1)
-            os.replace(path + ".tmp", path)
-            styles[key] = stream_style.LOOKS[key] = style
+            keep(key, style, styles)
             making.update(state="done", key=key, style=style)
         except Exception as e:
             making.update(state="failed", error=str(e) or type(e).__name__)
