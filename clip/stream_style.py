@@ -21,7 +21,7 @@ from clip_tools import load_words
 
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
-# Optional: words (at most this many on screen at a time), edge (outline), accent (RRGGBB of a "hot" caption), on_seam, cam_h [small, big]
+# Optional: words (at most this many on screen at a time), edge (outline), accent (RRGGBB of a "hot" caption), color, edge_color, on_seam, cam_h [small, big]
 LOOKS = {k: v for k, v in load_styles().items() if "font" in v}
 HOOK_COLOURS = ("40FF40", "FFF000")
 
@@ -107,7 +107,7 @@ def build(job):
             if style.get("on_seam"):
                 y = top + seam - (len(lines) - 1) * line_h / 2
             fs = round(size * 1.12) if c.get("shout") else size
-            fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF")) if c.get("hot") else "FFFFFF", "000000")
+            fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF") if c.get("hot") else style.get("color", "FFFFFF")), bgr(style.get("edge_color", "000000")))
             pop = f"\\fscx82\\fscy82\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)"
             for k, text in enumerate(lines):
                 add(3, a, b, f"\\pos(540,{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text))

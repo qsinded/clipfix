@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 sys.path.insert(0, SKILL)
-import pov_style, stream_style
+import pov_style, stream_style, template
 
 ROOT = "C:/Users/pcx/Videos/clips"
 OURS = (".fix.json", ".render.json", ".frame.json")
@@ -323,10 +323,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"styles": STYLES, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()}})
             if at == "/api/render":
                 return self.reply(render)
+            if at == "/api/template":
+                return self.reply(template.making)
             if at.startswith("/sfx/") and at[5:] in pov_style.SFX:
                 return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
             if at.startswith("/font/") and at[6:] in os.listdir(stream_style.FONTS):
                 return self.file(os.path.join(stream_style.FONTS, at[6:]))
+        if post and at == "/api/template":
+            template.start(q["name"], q["link"], STYLES)
+            return self.reply(template.making)
         path = find(q.get("clip"))
         if not path:
             return self.reply({"error": "Not found"}, 404)
