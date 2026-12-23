@@ -5,23 +5,25 @@
 <link rel="icon" href="data:,">
 <title>Clip Fixer</title>
 <style>
-:root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#3f7fd9;--sfx:#a565d8;--big:#2f9c78;--bad:#ff8b7a}
+:root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#2f6bc4;--sfx:#8a4bc0;--big:#1f7a5c;--bad:#ff8b7a}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:grid;grid-template:auto 1fr auto/minmax(240px,34vh) 1fr minmax(280px,26vw);background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
-header{grid-column:1/-1;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
-header b{font-size:17px;margin-right:6px}
+main{display:contents}
+body{margin:0;height:100vh;display:grid;grid-template:"top top top" auto "see side chat" minmax(0,1fr) "see time time" auto/clamp(240px,24vw,420px) minmax(0,1fr) minmax(270px,25vw);background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
+header{grid-area:top;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:17px;margin:0 6px 0 0}
 select,input,button{font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
-button{cursor:pointer}button:hover:not(:disabled){background:#323843}button:disabled{opacity:.4;cursor:default}
+button{cursor:pointer}button:hover:not(:disabled){background:#323843}button:disabled{opacity:.5;cursor:default}::placeholder{color:var(--dim);opacity:1}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--go);vertical-align:-4px;margin:0 6px 0 0}input[type=range]{accent-color:var(--go)}
 :focus-visible{outline:2px solid var(--go);outline-offset:1px}
-#clip{max-width:210px}#look,#font{max-width:150px}.push{margin-left:auto}
+#clip{flex:1 1 180px;min-width:0;max-width:460px}.push{margin-left:auto}
 .main{background:var(--go);color:#1a1500;border-color:var(--go);font-weight:600}.main:hover:not(:disabled){background:#ffdf73}
-#stage{padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
+#stage{grid-area:see;border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
 #screen{position:relative;flex:1;min-height:0;aspect-ratio:9/16;max-width:100%}
-#screen canvas,#screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:6px;background:#000}
-#play{min-width:76px}
-#side{padding:12px 14px;overflow:auto;min-height:0;border-left:1px solid var(--line)}
+#screen canvas,#screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:6px}
+#play{min-width:76px}.mid{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}#clock{font-variant-numeric:tabular-nums;min-width:104px}
+#side{grid-area:side;padding:12px 14px;overflow:auto;min-height:0}
 h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
-.bar input{width:100%;margin-bottom:6px;background:#fff;color:#000;font-weight:600}
+#warn:empty+h2{margin-top:0}.bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px 14px}.bar label{display:grid;grid-template-columns:56px 1fr;gap:8px;align-items:center}.bar .tick{display:block}summary{cursor:pointer;color:var(--dim)}summary+div{padding-top:6px}.pick{display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;margin-bottom:8px}.bar input:not([type=checkbox]){width:100%;background:#fff;color:#000;font-weight:600}
 .row{display:grid;grid-template-columns:62px 1fr auto;gap:8px;align-items:start;padding:5px 6px;border-radius:6px}
 .row.now{background:#272b33}.row.sel{box-shadow:inset 3px 0 var(--go)}
 .row .t{font-variant-numeric:tabular-nums;color:var(--dim);background:none;border:0;padding:6px 0;text-align:left}
@@ -29,26 +31,26 @@ h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
 button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
 .x{margin-left:4px;color:var(--bad)}
 .warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
-pre{white-space:pre-wrap;color:var(--dim);font:13px/1.45 "Segoe UI",sans-serif;margin:0}
-footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
+pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;margin:0}
+#bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
 #tl{position:relative;height:168px;margin-left:86px;touch-action:none;user-select:none}
-.lab{position:absolute;left:-86px;color:var(--dim);font-size:13px}
+.lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
-.it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:12px;line-height:24px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
+.it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
 .it.sel{outline:2px solid var(--go);z-index:2}
 .it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff5}
 #head{position:absolute;top:0;bottom:0;width:2px;background:var(--go);pointer-events:none;z-index:3}
-#ruler{position:absolute;left:0;right:0;top:0;height:20px;cursor:pointer;color:var(--dim);font-size:12px}
+#ruler{position:absolute;left:0;right:0;top:0;height:20px;cursor:pointer;color:var(--dim);font-size:14px}
 #ruler span{position:absolute;transform:translateX(-50%)}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:18px;width:min(480px,92vw)}dialog::backdrop{background:#000a}
 dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top:4px}dialog textarea{width:100%;margin-top:4px;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}#rudlg{width:min(820px,94vw);max-height:92vh}
 #tpl p{margin:0 0 6px}#tpl a{color:var(--go)}
-#chat{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:8px}
+#chat{grid-area:chat;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:8px}
 #log{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}
 #log>*{margin:0;padding:6px 8px;border-radius:6px;overflow-wrap:anywhere;flex:none}
-#log .ask{background:#2c3a52;margin-left:24px}#log .end{color:var(--dim);font-size:13px;padding:0 8px}
-#log .did{background:#222630;border:0;border-left:3px solid var(--go);text-align:left;border-radius:0 6px 6px 0}#log .did span{display:block;color:var(--dim);font-size:13px}
+#log .ask{background:#2c3a52;margin-left:24px}#log .end{color:var(--dim);font-size:14px;padding:0 8px}
+#log .did{background:#222630;border:0;border-left:3px solid var(--go);text-align:left;border-radius:0 6px 6px 0}#log .did span{display:block;color:var(--dim);font-size:14px}
 #chat textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:none}
 #msg{min-height:2.8em;color:var(--dim);text-align:center}
 #modlg{width:min(980px,94vw);max-height:92vh}
@@ -56,43 +58,36 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 #mobar{display:flex;gap:10px;align-items:center;margin-bottom:12px}#mobar h2{margin:0;flex:1}
 #mograph{width:100%;height:110px;display:block;margin:12px 0 4px;background:#17191e;border-radius:4px}
 .mo{display:grid;grid-template-columns:32px 118px 1fr auto auto;gap:10px;align-items:center;padding:8px 6px;border-top:1px solid var(--line)}
-.mo b{color:var(--go)}.mo span{color:var(--dim);font-variant-numeric:tabular-nums}.mo p{margin:0}.mo p+p{color:var(--dim);font-size:13px}.mo a{color:var(--go)}
+.mo b{color:var(--go)}.mo span{color:var(--dim);font-variant-numeric:tabular-nums}.mo p{margin:0}.mo p+p{color:var(--dim);font-size:14px}.mo a{color:var(--go)}
+#first{display:none;grid-row:2/-1;grid-column:1/-1;place-self:center;text-align:center;max-width:520px;padding:20px}#first h2{font-size:22px}#first .main{font-size:17px;padding:10px 18px}
+.empty #first{display:block}.empty main>*,.empty header :is(#clip,#undo,#redo,#fresh,#moments,#render){display:none!important}
+#keydlg dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px}#keydlg dd{margin:0}kbd{font:inherit;background:#272b33;border:1px solid var(--line);border-radius:4px;padding:1px 7px}
+@media (max-width:900px),(max-height:540px){   /* small window or big zoom: one column that scrolls, nothing is squeezed away */
+  body:not(.empty){display:block;height:auto}#stage,#chat{border:0}#screen{flex:none;height:max(300px,70vh)}#side{overflow:visible}#log{max-height:50vh}
+  #moform{grid-template-columns:1fr}.mo{grid-template-columns:24px 1fr auto}.mo>div{grid-column:1/-1}
+}
 </style>
 <header>
-  <b>Clip Fixer</b>
+  <h1>Clip Fixer</h1>
   <select id="clip" aria-label="Clip"></select>
-  <label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="moments" title="Paste a stream or video link and find the hyped parts to clip">Find moments</button>
-  <button id="newtpl" title="Copy the editing style of a video you like">New template</button>
+  <button id="moments" title="Paste a stream or video link and find the hyped parts to clip">Find moments</button>
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
   <button id="fresh" title="Go back to the clip as Claude made it. You can undo this.">Start over</button>
   <span class="push"></span>
+  <button id="keys" aria-keyshortcuts="?">Shortcuts</button>
   <button id="folder" hidden>Show file</button>
   <button id="render" class="main">Render</button>
 </header>
-<section id="stage">
-  <div id="screen"><canvas id="cv" width="1080" height="1920"></canvas><img id="exact" alt="Exact frame" hidden></div>
-  <div><button id="play">Play</button> <button id="frame" title="Render this one moment exactly as the finished clip will look">Show exact frame</button></div>
+<section id="first" aria-label="Start"><h2>Make your first clip</h2><p>Paste a link to a stream or video. Clip Fixer finds the best moments, and Claude drafts a clip from the one you pick.</p>
+  <button class="main" id="begin">Find moments</button><p id="msg2" role="status"></p></section>
+<main>
+<section id="stage" aria-label="Preview">
+  <div id="screen"><canvas id="cv" width="1080" height="1920" role="img" aria-label="Preview of the clip"></canvas><img id="exact" alt="Exact frame" hidden></div>
+  <div class="mid"><button id="play" aria-keyshortcuts="Space">Play</button><span id="clock"></span></div>
+  <div><button id="frame" title="Render this one moment exactly as the finished clip will look">Show exact frame</button></div>
   <div id="msg" role="status"></div>
 </section>
-<section id="side">
-  <div id="warn"></div>
-  <h2>White bar</h2>
-  <div class="bar"><input id="p0" aria-label="POV line 1"><input id="p1" aria-label="POV line 2"><input id="title" aria-label="Creator names"></div>
-  <label><input type="checkbox" id="ad"> Show #ad (only if the campaign asks for it)</label>
-  <h2>Template</h2><div id="tpl"></div>
-  <h2>Captions</h2><div id="caps"></div>
-  <h2>Sounds</h2><div id="sfxs"></div>
-  <h2>Campaign rules</h2><button id="ruopen">Read rules from a link</button><pre id="rules"></pre>
-</section>
-<section id="chat">
-  <h2>Edit with Claude</h2>
-  <div id="log" role="log" aria-label="What Claude did"></div>
-  <form id="ask">
-    <textarea id="say" rows="3" aria-label="What should Claude change?" placeholder="Type what you want, like “cut the slow part” or “make the ending hit harder”. Leave it empty for a full edit in this template."></textarea>
-    <button id="send" class="main">Edit with Claude</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
-  </form>
-</section>
-<footer>
+<section id="bottom" aria-label="Timeline">
   <div id="tools">
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
@@ -101,11 +96,31 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <button id="del" title="Delete key">Delete</button>
   </div>
   <div id="tl"></div>
-</footer>
-<dialog id="modlg">
+</section>
+<section id="side" aria-label="Clip settings">
+  <div id="warn"></div>
+  <h2>White bar</h2>
+  <div class="bar"><label>Line 1<input id="p0"></label><label>Line 2<input id="p1"></label><label>Creator<input id="title"></label>
+  <label class="tick"><input type="checkbox" id="ad"> Show #ad (only if the campaign asks)</label></div>
+  <h2>Look</h2>
+  <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><details><summary>What this template does</summary><div id="tpl"></div></details>
+  <h2>Captions</h2><div id="caps"></div>
+  <h2>Sounds</h2><div id="sfxs"></div>
+  <h2>Campaign rules</h2><p><button id="ruopen">Read rules from a link</button></p><pre id="rules"></pre>
+</section>
+<section id="chat" aria-label="Edit with Claude">
+  <h2>Edit with Claude</h2>
+  <div id="log" role="log" aria-label="What Claude did"></div>
+  <form id="ask">
+    <textarea id="say" rows="3" aria-label="What should Claude change?" placeholder="Type what you want, like “cut the slow part” or “make the ending hit harder”. Leave it empty for a full edit in this template."></textarea>
+    <button id="send" class="main">Edit with Claude</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
+  </form>
+</section>
+</main>
+<dialog id="modlg" aria-label="Find moments">
   <div id="mobar"><h2>Find moments in a stream or video</h2><select id="moscans" aria-label="Earlier searches"></select><button type="button" id="moclose">Close</button></div>
   <form id="moform">
-    <label>Link, or a video on this PC<input id="molink" required></label>
+    <label>Link, or a video on this PC<input id="molink" autofocus required></label>
     <label>Only this part<input id="mopart" placeholder="6:00-2:16:00" title="Optional: the time range the campaign allows"></label>
     <label>Campaign folder<input id="mocamp" list="mocamps" required></label><datalist id="mocamps"></datalist>
     <label>Name on white bar<input id="mowho" maxlength="60" required></label>
@@ -113,9 +128,9 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   </form>
   <p><button type="button" id="morules">Campaign rules</button></p>
   <p id="mosay" role="status">Only use videos the campaign allows you to clip.</p>
-  <div id="mofound" hidden><p id="motitle"></p><canvas id="mograph" width="1800" height="220"></canvas><p class="t" id="mokey"></p><div id="molist"></div></div>
+  <div id="mofound" hidden><p id="motitle"></p><canvas id="mograph" role="img" aria-label="How loud the video is over time. The moments are listed below." width="1800" height="220"></canvas><p class="t" id="mokey"></p><div id="molist"></div></div>
 </dialog>
-<dialog id="rudlg">
+<dialog id="rudlg" aria-label="Campaign rules">
   <h2>Campaign rules</h2>
   <form id="ruform">
     <label>Campaign folder<input id="rucamp" list="mocamps" required></label>
@@ -126,7 +141,21 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <label id="rubox">Rules Claude follows for this campaign. Check them against the brief, change what is wrong, then save.<textarea id="rutext" rows="10" maxlength="6000"></textarea></label>
   <button id="rusave" class="main">Save rules</button>
 </dialog>
-<dialog id="tpldlg"><form method="dialog" id="tplform">
+<dialog id="keydlg" aria-labelledby="keyh"><h2 id="keyh">Keyboard shortcuts</h2>
+  <dl>
+    <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
+    <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Step 0.1 seconds. With <kbd>Shift</kbd>, 1 second.</dd>
+    <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
+    <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends.</dd>
+    <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom or color</dd>
+    <dt><kbd>Delete</kbd></dt><dd>Delete the item</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Make everything bigger / smaller</dd>
+    <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+  </dl>
+  <form method="dialog"><button class="main">Close</button></form>
+</dialog>
+<dialog id="tpldlg" aria-label="New template"><form method="dialog" id="tplform">
   <h2>New template from a link</h2>
   <p>Paste a TikTok, YouTube Short or Reel. Claude copies how it is edited, not its footage or words.</p>
   <label>Video link, or the path of a video on this PC<input id="tpllink" required></label>
@@ -156,7 +185,12 @@ async function api(path, body) {
   if (!r.ok) throw Error(d.error)
   return d
 }
-const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'err' : '' }
+function tell(id, t, bad, ticking) {
+  const e = $(id)
+  if (ticking == null || e.dataset.t != t) e.replaceChildren(t, Object.assign(document.createElement('span'), {ariaHidden: 'true'}))
+  e.dataset.t = t; e.className = bad ? 'err' : ''; e.lastChild.textContent = ticking == null ? '' : ' ' + ticking
+}
+const say = (t, bad, ticking) => ['msg', 'msg2'].forEach(id => tell(id, t, bad, ticking))
 
 // ---- editing: every change goes through edit(), so everything can be undone and is saved at once
 const busy = () => { if (live) { draw(); say('Claude is editing. Press Stop first.', true) } return live }
@@ -307,7 +341,9 @@ function paint() {
   }
   drawSubs(o)
   $('head').style.left = o / total() * 100 + '%'
-  $('play').textContent = playing ? 'Pause' : 'Play'
+  const time = `${fmt(o)} / ${fmt(total())}`
+  if ($('clock').textContent != time) { $('clock').textContent = time; Object.assign($('ruler'), {ariaValueNow: o.toFixed(1), ariaValueText: fmt(o)}) }
+  if ($('play').textContent != (playing ? 'Pause' : 'Play')) $('play').textContent = playing ? 'Pause' : 'Play'
   document.querySelectorAll('#caps .row').forEach((r, i) => { const c = job.caps[i]; r.classList.toggle('now', !!c && t >= start(c) && t < c.end) })
 }
 
@@ -346,15 +382,17 @@ function items() {
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
     ...(job.sfx || []).map((s, i) => ({row: 'sfx', i, a: s[0], name: s[1], colour: 'var(--sfx)'})),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
-    ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#b8642f'})),
+    ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
   ]
 }
 function draw() {
   const T = total(), tl = $('tl'), typing = document.activeElement?.dataset?.key
+  document.body.classList.remove('empty')
   tl.replaceChildren()
   const el = (tag, cls, css, txt = '') => { const e = document.createElement(tag); e.className = cls; Object.assign(e.style, css); e.textContent = txt; return e }
   const ruler = el('div', '', {}); ruler.id = 'ruler'
+  Object.assign(ruler, {tabIndex: 0, role: 'slider', ariaLabel: 'Position in the clip', ariaValueMin: 0, ariaValueMax: T.toFixed(1), ariaValueNow: now().toFixed(1), ariaValueText: fmt(now())}); ruler.dataset.key = 'ruler'
   for (let s = 0; s <= T; s += T > 40 ? 5 : 2) ruler.append(el('span', '', {left: s / T * 100 + '%'}, s + 's'))
   tl.append(ruler)
   for (const [name, top] of Object.values(ROWS)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, name), el('div', 'track', {top: top + 'px', height: '26px'}))
@@ -362,11 +400,12 @@ function draw() {
   for (const [a, b] of job.segs.slice(0, -1)) { at += b - a; tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
   for (const it of items()) {
     const a = toOut(it.a), e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: ROWS[it.row][1] + 1 + 'px', background: it.colour, ...(it.z ? {width: Math.max((toOut(it.z) - a) / T * 100, .6) + '%'} : {})}, it.name)
-    e.title = `${it.name}  ${fmt(a)}`
+    e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
+    e.setAttribute('aria-label', `${it.name}, ${ROWS[it.row][0]}, ${fmt(a)}${it.z ? ' to ' + fmt(toOut(it.z)) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (it.z) e.append(el('i', '', {}))
     e.onpointerdown = ev => grab(ev, it, e)
-    e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw() } }
-    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); edit(() => move(it, d, false)) } }
+    e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) } }
+    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || it.z) edit(() => move(it, d, ev.shiftKey)) } }
     tl.append(e)
   }
   tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
@@ -385,61 +424,65 @@ function draw() {
   picked(el)
   const cross = (row, i, name) => {
     const b = el('button', 'x', {}, '✕')
-    b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.onclick = () => remove({row, i})
+    b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.dataset.key = `x.${row}.${i}`; b.onclick = () => remove({row, i})
     return b
   }
   $('sfxs').replaceChildren(...(job.sfx || []).map((s, i) => {
     const row = el('div', 'row' + (sel?.row == 'sfx' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(s[0]))), end = el('div', '', {})
-    t.title = 'Go to this sound'
+    t.title = 'Go to this sound'; t.dataset.key = `go.sfx.${i}`
     t.onclick = () => { pause(); seek(toOut(s[0])); sel = {row: 'sfx', i}; draw() }
     end.append(cross('sfx', i, s[1])); row.append(t, el('div', '', {padding: '6px 0'}, s[1]), end)
     return row
   }))
   $('caps').replaceChildren(...job.caps.map((c, i) => {
     const row = el('div', 'row' + (sel?.row == 'caps' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(start(c)))), mid = el('div', '', {}), end = el('div', '', {})
-    t.title = 'Go to this caption'
+    t.title = 'Go to this caption'; t.dataset.key = `go.caps.${i}`
     t.onclick = () => { pause(); seek(toOut(start(c)) + .2); sel = {row: 'caps', i}; draw() }
     c.lines.forEach((l, k) => {
       const ln = el('div', 'ln', {}), inp = el('input', '', {})
-      inp.value = l[1]; inp.dataset.key = `${i}.${k}`; inp.setAttribute('aria-label', 'Caption text')
+      inp.value = l[1]; inp.dataset.key = `${i}.${k}`; inp.setAttribute('aria-label', `Caption at ${fmt(toOut(start(c)))}`)
       inp.onchange = () => edit(() => retype(i, k, inp.value))
       ln.append(inp)
       if (isPov()) {
         const s = el('select', '', {}); s.setAttribute('aria-label', 'Colour')
         for (const [v, n] of [['w', 'White'], ['red', 'Red'], ['gold', 'Gold'], ['blue', 'Blue'], ['green', 'Green']]) s.add(new Option(n, v))
-        s.value = l[0]; s.onchange = () => edit(() => { l[0] = s.value }); ln.append(s)
+        s.value = l[0]; s.dataset.key = `color.${i}.${k}`; s.onchange = () => edit(() => { l[0] = s.value }); ln.append(s)
       }
       mid.append(ln)
     })
     if (!isPov()) for (const [key, name, tip, can] of [['hot', 'Color', 'Use the style’s accent color', setup.styles[job.look].accent && !c.who], ['shout', 'Loud', 'Bigger, in capitals', true]]) {
       if (!can) continue
       const b = el('button', c[key] ? 'on' : '', {marginLeft: '4px'}, name)
-      b.title = tip; b.setAttribute('aria-pressed', !!c[key]); b.onclick = () => edit(() => { c[key] ? delete c[key] : c[key] = true }); end.append(b)
+      b.title = tip; b.dataset.key = `${key}.${i}`; b.setAttribute('aria-label', `${name}: ${text(c)}`); b.setAttribute('aria-pressed', !!c[key]); b.onclick = () => edit(() => { c[key] ? delete c[key] : c[key] = true }); end.append(b)
     }
     end.append(cross('caps', i, text(c)))
     row.append(t, mid, end)
     return row
   }))
-  if (typing) document.querySelector(`[data-key="${typing}"]`)?.focus()
+  if (typing) {   // everything above was rebuilt: put the focus back, on the item that moved, or next to the one that was deleted
+    const [kind, row, i] = typing.split('.'), at = key => document.querySelector(`[data-key="${key}"]`)
+    const back = (kind == 'tl' && sel?.row == row && at(`tl.${row}.${sel.i}`)) || at(typing) || at(`${kind}.${row}.${i - 1}`) || $('addcap')
+    if (back != document.activeElement) back.focus({preventScroll: true})
+  }
 }
 function picked(el) {
   const p = $('picked'), it = sel && items().find(x => x.row == sel.row && x.i == sel.i)
   p.replaceChildren()
-  if (!it) { sel = null; $('del').disabled = true; p.textContent = 'Click something on the timeline to change it'; return }
-  p.append(`${it.name.slice(0, 30)}  ${fmt(toOut(it.a))}  `)
+  if (!it) { sel = null; $('del').disabled = true; p.textContent = 'Click an item to change it'; return }
+  p.append(`${it.name.slice(0, 16)}  ${fmt(toOut(it.a))}  `)
   if (it.row == 'flashes') {
     const s = el('select', '', {}); s.setAttribute('aria-label', 'Flash color')
-    s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]
+    s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
     s.onchange = () => edit(() => { job.flashes[it.i][1] = s.value }); p.append(s)
   }
   if (it.row == 'zooms') {
     const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
-    Object.assign(v, {type: 'range', min: 105, max: 160, step: 5, value: job.zooms[it.i][2] * 100}); v.setAttribute('aria-label', 'Zoom amount')
+    Object.assign(v, {type: 'range', min: 105, max: 160, step: 5, value: job.zooms[it.i][2] * 100}); v.setAttribute('aria-label', 'Zoom amount'); v.dataset.key = 'picked'
     v.onchange = () => edit(() => { job.zooms[it.i][2] = v.value / 100 }); p.append(v)
   }
   if (it.row == 'sfx') {
     const s = job.sfx[it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round((s[2] ?? 1) * 100)}%`)
-    Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: (s[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Sound volume')
+    Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: (s[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Sound volume'); v.dataset.key = 'picked'
     v.oninput = () => pct.textContent = ` ${v.value}%`
     v.onchange = () => edit(() => { s[2] = v.value / 100 })
     p.append(v, pct)
@@ -522,12 +565,14 @@ async function watch() {
   for (;;) {
     let r
     try { r = await api('/api/render') } catch { say('Clip Fixer stopped. Open it again.', true); break }
-    if (r.state == 'running') say(`Rendering… ${Math.round(Date.now() / 1000 - r.started)}s`)
+    if (r.state == 'running') say('Rendering…', false, Math.round(Date.now() / 1000 - r.started) + 's')
     else { if (r.state == 'done') { say(`Done in ${r.took}s`); $('folder').hidden = false } else if (r.error) say(r.error, true); break }
     await new Promise(ok => setTimeout(ok, 1000))
   }
   $('render').disabled = false
 }
+$('keys').onclick = () => { pause(); $('keydlg').showModal() }
+$('begin').onclick = () => $('moments').click()
 $('newtpl').onclick = () => { $('tplerr').textContent = ''; $('tpldlg').showModal() }
 $('tplno').onclick = () => $('tpldlg').close()
 $('tplform').onsubmit = async e => {
@@ -554,7 +599,7 @@ async function watchTemplate() {
 
 // ---- finding moments
 const clock = t => { t = Math.floor(t); const h = Math.floor(t / 3600); return (h ? h + ':' : '') + String(Math.floor(t / 60) % 60).padStart(h ? 2 : 1, '0') + ':' + String(t % 60).padStart(2, '0') }
-const mosay = (t, bad) => ['mosay', 'rusay'].forEach(id => { $(id).textContent = t; $(id).className = bad ? 'err' : '' })
+const mosay = (t, bad, ticking) => ['mosay', 'rusay'].forEach(id => tell(id, t, bad, ticking))
 let scan = null, finding = false
 $('moments').onclick = async () => { pause(); $('modlg').showModal(); try { await scansList() } catch (e) { mosay(e.message, true) } }
 $('moclose').onclick = () => $('modlg').close()
@@ -635,8 +680,8 @@ async function watchMoments() {
   for (still(true);; await new Promise(ok => setTimeout(ok, 1000))) {
     try { r = (await api('/api/moments')).now } catch { r = {state: 'failed', error: 'Clip Fixer stopped. Open it again.'} }
     if (r.state != 'running') break
-    const t = `${r.step}… ${clock(Date.now() / 1000 - r.started)}`
-    mosay(t); $('moments').textContent = t.length > 34 ? 'Working… ' + clock(Date.now() / 1000 - r.started) : t
+    const took = clock(Date.now() / 1000 - r.started)
+    mosay(r.step + '…', false, took); $('moments').textContent = 'Working… ' + took
   }
   finding = false; still(false); $('moments').textContent = 'Find moments'
   if (r.state == 'failed') { mosay(r.error, true); if (!$('modlg').open && !$('rudlg').open) say(r.error, true) }
@@ -666,7 +711,7 @@ async function listen(old = false) {
     if (r.view && !old) show(r.view)
     if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
     $('send').hidden = live; $('stop').hidden = !live; $('say').disabled = live
-    if (live) say(`${r.step}… ${Math.round(Date.now() / 1000 - r.started)}s`)
+    if (live) say(r.step + '…', false, Math.round(Date.now() / 1000 - r.started) + 's')
     else if (r.running) $('send').disabled = true
     else { $('send').disabled = false; break }
     await new Promise(ok => setTimeout(ok, 400))
@@ -698,9 +743,13 @@ $('stop').onclick = () => api('/api/stop', {}).catch(e => say(e.message, true))
 $('undoall').onclick = () => { $('undoall').hidden = true; edit(() => { job = JSON.parse(atStart) }) }
 $('folder').onclick = () => api('/api/folder', {clip}).catch(e => say(e.message, true))
 addEventListener('keydown', e => {
-  if (e.target.matches('input:not([type=checkbox],[type=range]),select,textarea')) return
+  if (!clip || document.querySelector('dialog[open]') || e.target.matches('input:not([type=checkbox],[type=range]),select,textarea')) return
+  const go = {ArrowLeft: -1, ArrowRight: 1}[e.key], ruler = e.target.id == 'ruler'
+  if (go && !e.ctrlKey && !e.altKey && !e.target.matches('[type=range]')) { e.preventDefault(); const o = now(); pause(); return seek(o + go * (e.shiftKey ? 1 : .1)) }
+  if (ruler && (e.key == 'Home' || e.key == 'End')) { e.preventDefault(); pause(); return seek(e.key == 'Home' ? 0 : total()) }
+  if (e.key == '?') return $('keydlg').showModal()
   if (e.key == ' ' && !e.target.matches('button:not(.it),input')) { e.preventDefault(); toggle() }
-  else if (e.key == 'Delete') remove()
+  else if (e.key == 'Delete') { const [kind, row, i] = (e.target.dataset?.key || '').split('.'); remove(kind == 'tl' ? {row, i: +i} : undefined) }
   else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }
   else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }
 })
@@ -726,7 +775,7 @@ async function clipList(want) {
     if (f.file) return new FontFace(name, `url("/font/${encodeURIComponent(f.file)}")`).load().then(x => document.fonts.add(x))
   }))
   if ($('clip').value) await open($('clip').value)
-  else say('No clips yet. Use Find moments to make one.')
+  else document.body.classList.add('empty')
   paint()
   if ((await api('/api/render')).state == 'running') watch()
   if ((await api('/api/template')).state == 'running') watchTemplate()
