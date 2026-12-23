@@ -6,6 +6,7 @@ Run `python server.py`, then open http://127.0.0.1:8765.
 
 - `server.py`, `index.html`: the app
 - `live.py`: Claude edits the clip while you watch (needs Claude Code on the PC). It only gets three tools from the app: look, result, edit
+- `brief.py`: reads a campaign's rules from its link, or from pasted text, into the `rules.txt` that every edit follows, after you check them
 - `moments.py`: finds the hyped parts of a long video from its link (loudness, "most replayed", transcript) and drafts a clip from the one you pick
 - `template.py`: makes a template from a video link (needs Claude Code on the PC)
 - `clip/`: the renderers, fonts and templates. The app reads them from `~/.claude/skills/clip`, so on a new PC copy this folder there.

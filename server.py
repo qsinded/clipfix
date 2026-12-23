@@ -7,13 +7,13 @@ from urllib.parse import parse_qs, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 sys.path.insert(0, SKILL)
-import font_info, live, moments, pov_style, stream_style, template
+import brief, font_info, live, moments, pov_style, stream_style, template
 
 ROOT = "C:/Users/pcx/Videos/clips"
 SHEET = "C:/vault/claude/clip reference sheet.md"   # the user's own rules, from every comment they made on a clip
 OURS = (".fix.json", ".render.json", ".frame.json")
 STYLES = pov_style.load_styles()
-live.app = moments.app = sys.modules[__name__]
+brief.app = live.app = moments.app = sys.modules[__name__]
 frame_lock, render_lock = threading.Lock(), threading.Lock()
 render = {"state": "idle"}
 
@@ -366,6 +366,14 @@ class Handler(BaseHTTPRequestHandler):
                 moments.find(q["link"], q["campaign"], q["creator"], q.get("part", ""))
             return self.reply(moments.get(q["scan"]) if not post and "scan" in q else
                               {"now": moments.doing, "scans": moments.scans(), "campaigns": [c for c in sorted(os.listdir(ROOT)) if os.path.isdir(os.path.join(ROOT, c, "work"))]})
+        if at == "/api/rules":
+            if post and "save" in q:
+                return self.reply({"campaign": brief.save(q["campaign"], q["save"])})
+            if post:
+                brief.start(q["campaign"], q["brief"])
+                return self.reply(moments.doing)
+            folder = moments.folder_of(q["campaign"])
+            return self.reply({"rules": brief.saved(folder) if folder else ""})
         if post and at == "/api/template":
             template.start(q["name"], q["link"], STYLES)
             return self.reply(template.making)

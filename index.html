@@ -42,7 +42,7 @@ footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel)
 #ruler{position:absolute;left:0;right:0;top:0;height:20px;cursor:pointer;color:var(--dim);font-size:12px}
 #ruler span{position:absolute;transform:translateX(-50%)}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:18px;width:min(480px,92vw)}dialog::backdrop{background:#000a}
-dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top:4px}
+dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top:4px}dialog textarea{width:100%;margin-top:4px;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}#rudlg{width:min(820px,94vw);max-height:92vh}
 #tpl p{margin:0 0 6px}#tpl a{color:var(--go)}
 #chat{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:8px}
 #log{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}
@@ -82,7 +82,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Template</h2><div id="tpl"></div>
   <h2>Captions</h2><div id="caps"></div>
   <h2>Sounds</h2><div id="sfxs"></div>
-  <h2>Campaign rules</h2><pre id="rules"></pre>
+  <h2>Campaign rules</h2><button id="ruopen">Read rules from a link</button><pre id="rules"></pre>
 </section>
 <section id="chat">
   <h2>Edit with Claude</h2>
@@ -111,8 +111,20 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <label>Name on white bar<input id="mowho" maxlength="60" required></label>
     <button class="main" id="mogo">Find</button>
   </form>
+  <p><button type="button" id="morules">Campaign rules</button></p>
   <p id="mosay" role="status">Only use videos the campaign allows you to clip.</p>
   <div id="mofound" hidden><p id="motitle"></p><canvas id="mograph" width="1800" height="220"></canvas><p class="t" id="mokey"></p><div id="molist"></div></div>
+</dialog>
+<dialog id="rudlg">
+  <h2>Campaign rules</h2>
+  <form id="ruform">
+    <label>Campaign folder<input id="rucamp" list="mocamps" required></label>
+    <label>Link to the campaign or its brief, one per line. You can also paste the rules themselves.<textarea id="rulink" rows="2" required></textarea></label>
+    <button class="main" id="rugo">Read the rules</button> <button type="button" id="runo">Close</button>
+  </form>
+  <p id="rusay" role="status"></p>
+  <label id="rubox">Rules Claude follows for this campaign. Check them against the brief, change what is wrong, then save.<textarea id="rutext" rows="10" maxlength="6000"></textarea></label>
+  <button id="rusave" class="main">Save rules</button>
 </dialog>
 <dialog id="tpldlg"><form method="dialog" id="tplform">
   <h2>New template from a link</h2>
@@ -542,7 +554,7 @@ async function watchTemplate() {
 
 // ---- finding moments
 const clock = t => { t = Math.floor(t); const h = Math.floor(t / 3600); return (h ? h + ':' : '') + String(Math.floor(t / 60) % 60).padStart(h ? 2 : 1, '0') + ':' + String(t % 60).padStart(2, '0') }
-const mosay = (t, bad) => { $('mosay').textContent = t; $('mosay').className = bad ? 'err' : '' }
+const mosay = (t, bad) => ['mosay', 'rusay'].forEach(id => { $(id).textContent = t; $(id).className = bad ? 'err' : '' })
 let scan = null, finding = false
 $('moments').onclick = async () => { pause(); $('modlg').showModal(); try { await scansList() } catch (e) { mosay(e.message, true) } }
 $('moclose').onclick = () => $('modlg').close()
@@ -575,9 +587,36 @@ async function showScan(name) {
 }
 async function ask(what) { try { await api('/api/moments', what); watchMoments() } catch (e) { mosay(e.message, true) } }
 $('moform').onsubmit = e => { e.preventDefault(); ask({link: $('molink').value, campaign: $('mocamp').value, part: $('mopart').value, creator: $('mowho').value}) }
+async function rulesFor(campaign) {
+  if (unsaved) mosay('You have rules here that are not saved yet.')
+  else { $('rucamp').value = campaign; if (!finding) mosay('') }
+  if (!$('rudlg').open) $('rudlg').showModal()
+  try { if (!finding) await savedRules(); await scansList() } catch (e) { mosay(e.message, true) }
+}
+let unsaved = false   // typed, or written by Claude: opening the window or changing the folder must not wipe it
+const savedRules = async () => {
+  const name = $('rucamp').value, d = name ? await api('/api/rules?campaign=' + encodeURIComponent(name)) : {rules: ''}
+  if (!unsaved && name == $('rucamp').value) $('rutext').value = d.rules
+}
+$('rutext').oninput = () => unsaved = true
+$('rucamp').onchange = () => savedRules().catch(e => mosay(e.message, true))
+$('ruopen').onclick = () => { pause(); rulesFor(clip ? clip.split('/')[0] : '') }
+$('morules').onclick = () => rulesFor($('mocamp').value)
+$('runo').onclick = () => { if (!unsaved || confirm('Close without saving these rules?')) { unsaved = false; $('rudlg').close() } }
+$('ruform').onsubmit = async e => {
+  e.preventDefault()
+  try { await api('/api/rules', {campaign: $('rucamp').value, brief: $('rulink').value}); watchMoments() } catch (err) { mosay(err.message, true) }
+}
+$('rusave').onclick = async () => {
+  try {
+    const d = await api('/api/rules', {campaign: $('rucamp').value, save: $('rutext').value})
+    $('rucamp').value = $('mocamp').value = d.campaign; $('rulink').value = ''; unsaved = false; mosay('Saved. Claude follows these rules from now on.')
+    if (clip && seen && clip.split('/')[0] == d.campaign) { const n = await api('/api/open?clip=' + encodeURIComponent(clip)); seen.rules = n.rules; seen.warnings = n.warnings; draw() }
+  } catch (e) { mosay(e.message, true) }
+}
 async function watchMoments() {
   finding = true
-  const still = on => { $('mogo').disabled = on; document.querySelectorAll('.mo button').forEach(b => b.disabled = on) }
+  const still = on => { $('mogo').disabled = $('rugo').disabled = $('rusave').disabled = on; document.querySelectorAll('.mo button').forEach(b => b.disabled = on) }
   let r
   for (still(true);; await new Promise(ok => setTimeout(ok, 1000))) {
     try { r = (await api('/api/moments')).now } catch { r = {state: 'failed', error: 'Clip Fixer stopped. Open it again.'} }
@@ -586,7 +625,12 @@ async function watchMoments() {
     mosay(t); $('moments').textContent = t.length > 34 ? 'Working… ' + clock(Date.now() / 1000 - r.started) : t
   }
   finding = false; still(false); $('moments').textContent = 'Find moments'
-  if (r.state == 'failed') { mosay(r.error, true); if (!$('modlg').open) say(r.error, true) }
+  if (r.state == 'failed') { mosay(r.error, true); if (!$('modlg').open && !$('rudlg').open) say(r.error, true) }
+  if (r.rules) {
+    $('rucamp').value = r.campaign; $('rutext').value = r.rules; unsaved = true
+    mosay('Not saved yet. ' + (r.unsure.length ? `Check these, they are not in the brief: ${r.unsure.join(', ')}` : 'Read it through, then press Save rules.'), r.unsure.length)
+    if (!$('rudlg').open) $('rudlg').showModal()
+  }
   if (r.scan) { await scansList(r.scan); mosay('Pick a moment to clip. It uses the template chosen in the app.'); if (!$('modlg').open) $('modlg').showModal() }
   if (r.clip) {
     mosay(''); await clipList(r.clip)

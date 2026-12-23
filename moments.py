@@ -328,11 +328,14 @@ def background(work):
     return t
 
 
+def folder_of(campaign):
+    """The campaign's folder name: the one already there, whatever its capitals, or a new safe one."""
+    return next((c for c in os.listdir(app.ROOT) if c.lower() == (campaign or "").strip().lower()), None) or key_of(campaign or "")
+
+
 def find(link, campaign, creator, part=""):
     low, high = part_of(part)
-    link, folder, creator = check_link(link), key_of(campaign or ""), " ".join((creator or "").split())[:60]
-    old = next((c for c in os.listdir(app.ROOT) if c.lower() == (campaign or "").strip().lower()), None)
-    folder = old or folder
+    link, folder, creator = check_link(link), folder_of(campaign), " ".join((creator or "").split())[:60]
     if not folder or not creator:
         raise ValueError("Fill in the campaign folder and the creator name for the white bar")
 
