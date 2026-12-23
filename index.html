@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<link rel="icon" href="data:,">
+<title>Clip Fixer</title>
+<style>
+@font-face{font-family:"Baloo2XB";src:url(/font/Baloo2XB.ttf)}
+@font-face{font-family:"Bebas Neue";src:url(/font/BebasNeue-Regular.ttf)}
+@font-face{font-family:"Poppins ExtraBold";src:url(/font/Poppins-ExtraBold.ttf)}
+:root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#3f7fd9;--sfx:#a565d8;--big:#2f9c78;--bad:#ff8b7a}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;grid-template:auto 1fr auto/minmax(260px,38vh) 1fr;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
+header{grid-column:1/-1;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header b{font-size:17px;margin-right:6px}
+select,input,button{font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button:hover:not(:disabled){background:#323843}button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--go);outline-offset:1px}
+#clip{max-width:340px}.push{margin-left:auto}
+.main{background:var(--go);color:#1a1500;border-color:var(--go);font-weight:600}.main:hover:not(:disabled){background:#ffdf73}
+#stage{padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
+#screen{position:relative;flex:1;min-height:0;aspect-ratio:9/16;max-width:100%}
+#screen canvas,#screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:6px;background:#000}
+#play{min-width:76px}
+#side{padding:12px 14px;overflow:auto;min-height:0;border-left:1px solid var(--line)}
+h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
+.bar input{width:100%;margin-bottom:6px;background:#fff;color:#000;font-weight:600}
+.row{display:grid;grid-template-columns:62px 1fr auto;gap:8px;align-items:start;padding:5px 6px;border-radius:6px}
+.row.now{background:#272b33}.row.sel{box-shadow:inset 3px 0 var(--go)}
+.row .t{font-variant-numeric:tabular-nums;color:var(--dim);background:none;border:0;padding:6px 0;text-align:left}
+.row input{width:100%}.ln{display:flex;gap:6px;margin-bottom:4px}.ln select{width:86px}
+button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
+.warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
+pre{white-space:pre-wrap;color:var(--dim);font:13px/1.45 "Segoe UI",sans-serif;margin:0}
+footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
+#tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
+#tl{position:relative;height:138px;margin-left:86px;touch-action:none;user-select:none}
+.lab{position:absolute;left:-86px;color:var(--dim);font-size:13px}
+.track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
+.it{position:absolute;height:28px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:12px;line-height:28px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
+.it.sel{outline:2px solid var(--go);z-index:2}
+.it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff5}
+#head{position:absolute;top:0;bottom:0;width:2px;background:var(--go);pointer-events:none;z-index:3}
+#ruler{position:absolute;left:0;right:0;top:0;height:20px;cursor:pointer;color:var(--dim);font-size:12px}
+#ruler span{position:absolute;transform:translateX(-50%)}
+#msg{min-height:1.4em;color:var(--dim)}
+</style>
+<header>
+  <b>Clip Fixer</b>
+  <select id="clip" aria-label="Clip"></select>
+  <label>Style <select id="look"></select></label>
+  <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
+  <button id="fresh" title="Go back to the clip as Claude made it. You can undo this.">Start over</button>
+  <span id="msg" class="push" role="status"></span>
+  <button id="folder" hidden>Show file</button>
+  <button id="render" class="main">Render</button>
+</header>
+<section id="stage">
+  <div id="screen"><canvas id="cv" width="1080" height="1920"></canvas><img id="exact" alt="Exact frame" hidden></div>
+  <div><button id="play">Play</button> <button id="frame" title="Render this one moment exactly as the finished clip will look">Show exact frame</button></div>
+</section>
+<section id="side">
+  <div id="warn"></div>
+  <h2>White bar</h2>
+  <div class="bar"><input id="p0" aria-label="POV line 1"><input id="p1" aria-label="POV line 2"><input id="title" aria-label="Creator names"></div>
+  <label><input type="checkbox" id="ad"> Show #ad (only if the campaign asks for it)</label>
+  <h2>Captions</h2><div id="caps"></div>
+  <h2>Campaign rules</h2><pre id="rules"></pre>
+</section>
+<footer>
+  <div id="tools">
+    <button id="addcap">Add caption</button>
+    <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
+    <button id="addbig">Add big camera</button>
+    <span id="picked" class="push"></span>
+    <button id="del" title="Delete key">Delete</button>
+  </div>
+  <div id="tl"></div>
+</footer>
+<script>
+const $ = id => document.getElementById(id), video = document.createElement('video'), ctx = $('cv').getContext('2d')
+video.preload = 'auto'; video.playsInline = true
+let S, setup, clip, job, seen, subs = [], sel = null, past = [], future = [], extra = {}, sounds = {}, playing = false, held = 0, saving = 0
+const isPov = () => (job.look || 'pov') == 'pov'
+
+// ---- time: the job counts in seconds of the source video; the timeline counts in seconds of the finished clip
+const total = () => job.segs.reduce((n, [a, b]) => n + b - a, 0)
+function toOut(t) { let at = 0; for (const [a, b] of job.segs) { if (t <= b) return at + Math.max(t - a, 0); at += b - a } return at }
+function toSrc(o) { let at = 0; for (const [a, b] of job.segs) { if (o <= at + b - a) return a + Math.max(o - at, 0); at += b - a } return job.segs.at(-1)[1] }
+const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
+const round = t => Math.round(t * 1000) / 1000
+const start = c => Math.min(...c.lines.map(l => l[2][0])), text = c => c.lines.map(l => l[1]).join(' ')
+
+// ---- server
+async function api(path, body) {
+  const r = await fetch(path, body ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)} : undefined)
+  if (r.headers.get('Content-Type').startsWith('image/')) return r.blob()
+  const d = await r.json()
+  if (!r.ok) throw Error(d.error)
+  return d
+}
+const say = (t, bad) => { $('msg').textContent = t; $('msg').className = 'push' + (bad ? ' err' : '') }
+
+// ---- editing: every change goes through edit(), so everything can be undone and is saved at once
+async function edit(change) {
+  const before = JSON.stringify(job)
+  change(job)
+  if (JSON.stringify(job) == before) return
+  await save(before, () => { past.push(before); future = [] })
+}
+async function save(before, ok) {
+  const mine = ++saving, file = clip
+  $('exact').hidden = true
+  draw()
+  try {
+    const d = await api('/api/save', {clip: file, job})
+    if (file != clip) return
+    ok()
+    if (mine == saving) { show(d); say('Saved') }
+  } catch (e) {
+    if (file != clip || mine != saving) return
+    job = JSON.parse(before); draw(); say(e.message, true)
+  }
+}
+async function step(from, to) {
+  if (!from.length) return
+  const before = JSON.stringify(job), next = from.at(-1)
+  job = JSON.parse(next); sel = null
+  await save(before, () => { from.pop(); to.push(before) })
+}
+function show(d) { seen = d; job = d.job; subs = parse(d.ass); draw() }
+
+async function open(name, fresh) {
+  pause()
+  const d = await api(`/api/open?clip=${encodeURIComponent(name)}${fresh ? '&fresh=1' : ''}`)
+  if (fresh) return edit(() => { job = d.job })
+  clip = name; sel = null; past = []; future = []; extra = {}; held = 0
+  $('exact').hidden = true
+  show(d)
+  video.src = media(job.src)
+  seek(0)
+  say('')
+}
+const media = f => `/media?clip=${encodeURIComponent(clip)}&file=${encodeURIComponent(f)}`
+
+// ---- preview: draws the renderer's own subtitles, so what you see is what it will write
+function parse(ass) {
+  const sec = s => { const [h, m, x] = s.split(':'); return h * 3600 + m * 60 + +x }, styles = {}, out = []
+  for (const l of ass.split('\n')) {
+    if (l.startsWith('Style: ')) {
+      const p = l.slice(7).split(',')
+      styles[p[0]] = {fn: p[1], fs: +p[2], c1: p[3].slice(4), c3: p[5].slice(4), b: +p[7], i: +p[8], fsp: +p[13], bord: +p[16]}
+    } else if (l.startsWith('Dialogue: ')) {
+      const p = l.slice(10).split(','), raw = p.slice(9).join(',')
+      const e = {layer: +p[0], a: sec(p[1]), z: sec(p[2]), ...styles[p[3]], blur: 0, alpha: 0, runs: []}
+      for (const m of raw.matchAll(/\{([^}]*)\}|([^{]+)/g)) {
+        if (m[2] != null) { e.runs.push({text: m[2], from: e.wordAt ?? 0, c1: e.c1}); continue }
+        const word = m[1].match(/^\\alpha&HFF&\\t\((-?\d+),/)
+        if (word) { e.wordAt = word[1] / 1000; continue }
+        for (const [, k, v] of m[1].replace(/\\t\((?:[^()]|\([^()]*\))*\)/g, '').matchAll(/\\(pos|move|fad|fn|fscx|fscy|fsp|fs|1c|3c|1a|bord|shad|blur|an|b|i|p)(\([^)]*\)|[^\\]*)/g)) {
+          const nums = v.replace(/[()]/g, '').split(',').map(Number)
+          if (k == 'pos') e.pos = nums
+          else if (k == 'move') e.move = nums
+          else if (k == 'fad') e.fad = nums
+          else if (k == 'fn') e.fn = v
+          else if (k == '1c') e.c1 = v.slice(2, 8)
+          else if (k == '3c') e.c3 = v.slice(2, 8)
+          else if (k == '1a') e.alpha = parseInt(v.slice(2, 4), 16) / 255
+          else if (k != 'p' || +v) e[k] = +v   // \p0 only closes the drawing
+        }
+      }
+      out.push(e)
+    }
+  }
+  return out.sort((x, y) => x.layer - y.layer)
+}
+const rgb = c => '#' + c.slice(4, 6) + c.slice(2, 4) + c.slice(0, 2), sizes = {}
+// [above, below] the baseline as the renderer measures these fonts (their Windows metrics); browsers read other numbers
+const METRICS = {'Baloo2XB': [1.05, 0.524], 'Bebas Neue': [0.95, 0.35], 'Poppins ExtraBold': [1.135, 0.627]}
+function fontOf(e) {   // subtitle sizes count the whole line height, canvas sizes only the letter box
+  const name = `${e.i ? 'italic ' : ''}${e.b ? 'bold ' : ''}`, key = name + e.fn
+  if (!sizes[key]) { ctx.font = `${name}200px "${e.fn}"`; const m = ctx.measureText('H'), [up, down] = METRICS[e.fn] || [m.fontBoundingBoxAscent / 200, m.fontBoundingBoxDescent / 200]; sizes[key] = {em: 1 / (up + down), mid: (up - down) / (up + down) / 2} }
+  return [`${name}${e.fs * sizes[key].em}px "${e.fn}"`, e.fs * sizes[key].mid]
+}
+function drawSubs(t) {
+  for (const e of subs) {
+    if (t < e.a || t >= e.z) continue
+    ctx.save()
+    let [x, y] = e.pos || [540, 960]
+    if (e.move) { const [x1, y1, x2, y2, , ms] = e.move, k = Math.min((t - e.a) * 1000 / ms, 1); x = x1 + (x2 - x1) * k; y = y1 + (y2 - y1) * k }
+    let see = 1 - e.alpha
+    if (e.fad) see *= Math.min(1, e.fad[0] ? (t - e.a) * 1000 / e.fad[0] : 1, e.fad[1] ? (e.z - t) * 1000 / e.fad[1] : 1)
+    ctx.globalAlpha = Math.max(see, 0)
+    if (e.p) {
+      const n = e.runs[0].text.match(/-?\d+/g).map(Number)
+      ctx.beginPath(); for (let i = 0; i < n.length; i += 2) ctx.lineTo(n[i], n[i + 1]); ctx.closePath(); ctx.fillStyle = rgb(e.c1); ctx.fill(); ctx.restore(); continue
+    }
+    const [font, mid] = fontOf(e); ctx.font = font; ctx.textBaseline = 'alphabetic'; ctx.letterSpacing = `${e.fsp || 0}px`; ctx.lineJoin = 'round'
+    const lines = [[]]
+    for (const r of e.runs) r.text.split('\\N').forEach((s, i) => { if (i) lines.push([]); lines.at(-1).push({...r, text: s}) })
+    lines.forEach((runs, k) => {
+      const w = runs.map(r => ctx.measureText(r.text).width)
+      let at = x - w.reduce((a, b) => a + b, 0) / 2
+      const base = y + (k - (lines.length - 1) / 2) * e.fs + mid
+      const places = runs.map((r, i) => { const p = at; at += w[i]; return p })
+      const on = r => t - e.a >= r.from
+      if (e.blur > 2) { ctx.shadowColor = rgb(e.c3); ctx.shadowBlur = e.blur * 2 }
+      if (e.bord) { ctx.strokeStyle = rgb(e.c3); ctx.lineWidth = e.bord * 2; runs.forEach((r, i) => on(r) && ctx.strokeText(r.text, places[i], base)) }
+      runs.forEach((r, i) => { if (on(r)) { ctx.fillStyle = rgb(r.c1); ctx.fillText(r.text, places[i], base) } })
+    })
+    ctx.restore()
+  }
+}
+function side(file, at, keep) {   // friends' cameras and round faces: a second muted video held at the right moment
+  const v = extra[keep] ||= Object.assign(document.createElement('video'), {muted: true, preload: 'auto', src: media(file)})
+  if (Math.abs(v.currentTime - at) > (playing ? .3 : .03) && !v.seeking) v.currentTime = at
+  return v
+}
+function fit([x, y, w, h], W, H) { const [a, b] = w * H / W <= h ? [w, w * H / W] : [h * W / H, h]; return [x + (w - a) / 2, y + (h - b) / 2, a, b] }
+const pic = (v, box, ...to) => v.readyState > 1 && ctx.drawImage(v, ...box, ...to)
+function paint() {
+  requestAnimationFrame(paint)
+  if (!seen) return
+  const o = now(), t = toSrc(o)
+  if (playing) follow(o)
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1080, 1920)
+  const inside = r => t >= r[0] && t < (r[1] ?? Infinity), big = !isPov() && (job.big || []).some(inside)
+  const box = seen.boxes[+big], bar = seen.bar, sh = job.src_h || 1080, gy = job.game_y || 0
+  if (box.cam) {
+    const gh = 1920 - bar - box.h, gw = (sh - gy) * 1080 / gh
+    pic(video, box.cam, 0, bar, 1080, box.h)
+    pic(video, [(video.videoWidth - gw) * box.gx, gy, gw, sh - gy], 0, bar + box.h, 1080, gh)
+  } else pic(video, [0, 0, 1080, seen.keep], 0, bar, 1080, seen.keep)
+  if (!isPov()) {
+    const live = (job.guests || []).filter(g => t >= g.start && t < g.end)
+    live.forEach((g, i) => { const w = 1080 / live.length, y = bar + box.h; pic(side(g.src, g.at + o - toOut(g.start), 'g' + job.guests.indexOf(g)), fit(g.cam, w, 1920 - y), i * w, y, w, 1920 - y) })
+    const c = job.caps.find(c => t >= start(c) && t < c.end), who = c && job.who?.[c.who]
+    if (who?.face) {
+      const [f, at, cam] = who.face, top = subs.filter(e => e.layer == 3 && o >= e.a && o < e.z).map(e => e.pos[1])
+      if (top.length) {
+        const y = Math.min(...top) - 140
+        ctx.save(); ctx.beginPath(); ctx.arc(540, y, 85, 0, 7); ctx.save(); ctx.clip(); pic(side(f, at, 'f' + c.who), fit(cam, 180, 180), 450, y - 90, 180, 180); ctx.restore()
+        ctx.lineWidth = 10; ctx.strokeStyle = '#' + who.color; ctx.stroke(); ctx.restore()
+      }
+    }
+  }
+  drawSubs(o)
+  $('head').style.left = o / total() * 100 + '%'
+  $('play').textContent = playing ? 'Pause' : 'Play'
+  document.querySelectorAll('#caps .row').forEach((r, i) => { const c = job.caps[i]; r.classList.toggle('now', !!c && t >= start(c) && t < c.end) })
+}
+
+// ---- playing
+let seg = 0, last = 0
+const now = () => playing && !video.seeking ? Math.min(toOutIn(seg, video.currentTime), total()) : held
+function toOutIn(i, t) { let at = 0; for (let k = 0; k < i; k++) at += job.segs[k][1] - job.segs[k][0]; return at + Math.max(t - job.segs[i][0], 0) }
+function seek(o) {
+  held = Math.min(Math.max(o, 0), total() - .02); last = held
+  const t = toSrc(held); seg = Math.max(job.segs.findIndex(([a, b]) => t >= a && t <= b), 0)
+  video.currentTime = t; $('exact').hidden = true
+}
+function follow(o) {
+  if (video.seeking) return
+  for (const [t, name, gain = 1] of job.sfx || []) {
+    const at = toOut(t)
+    if (at >= last && at < o) { const s = new Audio('/sfx/' + name), {lead, vol} = setup.sfx[name]; s.volume = Math.min(vol * gain, 1); s.currentTime = lead; s.play() }
+  }
+  last = held = o
+  if (video.currentTime >= job.segs[seg][1] - .01 || video.ended) {
+    if (seg + 1 < job.segs.length) { seg++; held = toOutIn(seg, job.segs[seg][0]); video.currentTime = job.segs[seg][0]; if (video.paused) video.play() }
+    else { pause(); held = total() - .02 }
+  }
+}
+function pause() { playing = false; video.pause(); Object.values(extra).forEach(v => v.pause()) }
+function toggle() {
+  if (playing) { held = now(); return pause() }
+  seek(held > total() - .1 ? 0 : held)
+  video.play().then(() => playing = true, e => say('This video cannot play here: ' + e.message, true))
+}
+
+// ---- timeline and side panel
+const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 58], big: ['Big camera', 92]}
+function items() {
+  return [
+    ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
+    ...(job.sfx || []).map((s, i) => ({row: 'sfx', i, a: s[0], name: s[1], colour: 'var(--sfx)'})),
+    ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
+  ]
+}
+function draw() {
+  const T = total(), tl = $('tl'), typing = document.activeElement?.dataset?.key
+  tl.replaceChildren()
+  const el = (tag, cls, css, txt = '') => { const e = document.createElement(tag); e.className = cls; Object.assign(e.style, css); e.textContent = txt; return e }
+  const ruler = el('div', '', {}); ruler.id = 'ruler'
+  for (let s = 0; s <= T; s += T > 40 ? 5 : 2) ruler.append(el('span', '', {left: s / T * 100 + '%'}, s + 's'))
+  tl.append(ruler)
+  for (const [name, top] of Object.values(ROWS)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, name), el('div', 'track', {top: top + 'px', height: '30px'}))
+  let at = 0
+  for (const [a, b] of job.segs.slice(0, -1)) { at += b - a; tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
+  for (const it of items()) {
+    const a = toOut(it.a), e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: ROWS[it.row][1] + 1 + 'px', background: it.colour, ...(it.z ? {width: Math.max((toOut(it.z) - a) / T * 100, .6) + '%'} : {})}, it.name)
+    e.title = `${it.name}  ${fmt(a)}`
+    if (it.z) e.append(el('i', '', {}))
+    e.onpointerdown = ev => grab(ev, it, e)
+    e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw() } }
+    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); edit(() => move(it, d, false)) } }
+    tl.append(e)
+  }
+  tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
+
+  $('p0').value = job.pov[0]; $('p1').value = job.pov[1]; $('title').value = job.title; $('ad').checked = !!job.ad
+  $('look').value = job.look || 'pov'
+  $('undo').disabled = !past.length; $('redo').disabled = !future.length
+  $('del').disabled = !sel; $('addbig').disabled = isPov()
+  if (seen) {
+    $('warn').replaceChildren(...seen.warnings.map(w => el('p', 'warn', {}, w)))
+    $('rules').textContent = seen.rules || 'No rules.txt in this campaign folder. Check the brief yourself before posting.'
+  }
+  picked(el)
+  $('caps').replaceChildren(...job.caps.map((c, i) => {
+    const row = el('div', 'row' + (sel?.row == 'caps' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(start(c)))), mid = el('div', '', {}), end = el('div', '', {})
+    t.title = 'Go to this caption'
+    t.onclick = () => { pause(); seek(toOut(start(c)) + .2); sel = {row: 'caps', i}; draw() }
+    c.lines.forEach((l, k) => {
+      const ln = el('div', 'ln', {}), inp = el('input', '', {})
+      inp.value = l[1]; inp.dataset.key = `${i}.${k}`; inp.setAttribute('aria-label', 'Caption text')
+      inp.onchange = () => edit(() => retype(i, k, inp.value))
+      ln.append(inp)
+      if (isPov()) {
+        const s = el('select', '', {}); s.setAttribute('aria-label', 'Colour')
+        for (const [v, n] of [['w', 'White'], ['red', 'Red'], ['gold', 'Gold'], ['blue', 'Blue'], ['green', 'Green']]) s.add(new Option(n, v))
+        s.value = l[0]; s.onchange = () => edit(() => { l[0] = s.value }); ln.append(s)
+      }
+      mid.append(ln)
+    })
+    if (!isPov()) for (const [key, name, tip, can] of [['hot', 'Color', 'Use the style’s accent color', setup.styles[job.look].accent && !c.who], ['shout', 'Loud', 'Bigger, in capitals', true]]) {
+      if (!can) continue
+      const b = el('button', c[key] ? 'on' : '', {marginLeft: '4px'}, name)
+      b.title = tip; b.setAttribute('aria-pressed', !!c[key]); b.onclick = () => edit(() => { c[key] ? delete c[key] : c[key] = true }); end.append(b)
+    }
+    row.append(t, mid, end)
+    return row
+  }))
+  if (typing) document.querySelector(`[data-key="${typing}"]`)?.focus()
+}
+function picked(el) {
+  const p = $('picked'), it = sel && items().find(x => x.row == sel.row && x.i == sel.i)
+  p.replaceChildren()
+  if (!it) { sel = null; $('del').disabled = true; p.textContent = 'Click something on the timeline to change it'; return }
+  p.append(`${it.name.slice(0, 30)}  ${fmt(toOut(it.a))}  `)
+  if (it.row == 'sfx') {
+    const s = job.sfx[it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round((s[2] ?? 1) * 100)}%`)
+    Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: (s[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Sound volume')
+    v.oninput = () => pct.textContent = ` ${v.value}%`
+    v.onchange = () => edit(() => { s[2] = v.value / 100 })
+    p.append(v, pct)
+  }
+}
+function retype(i, k, value) {
+  const c = job.caps[i], l = c.lines[k], words = value.trim().split(/\s+/).filter(Boolean), old = l[2]
+  if (!words.length) { c.lines.splice(k, 1); if (!c.lines.length) { job.caps.splice(i, 1); sel = null } return }
+  const stop = old.length > 1 ? old.at(-1) : Math.max(old[0], (c.lines[k + 1]?.[2][0] ?? c.end) - .25)
+  l[1] = words.join(' ')
+  if (words.length != old.length) l[2] = words.map((_, n) => round(old[0] + (stop - old[0]) * n / Math.max(words.length - 1, 1)))
+}
+function move(it, d, edge) {   // d in seconds of the finished clip
+  const T = total(), put = t => round(toSrc(Math.min(Math.max(toOut(t) + d, 0), T)))
+  if (it.row == 'sfx') { job.sfx[it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
+  if (edge) {
+    const min = it.row == 'caps' ? Math.max(...job.caps[it.i].lines.flatMap(l => l[2])) + .1 : it.a + .2, z = round(Math.max(put(it.z), min))
+    if (it.row == 'caps') job.caps[it.i].end = z; else job.big[it.i][1] = z
+    return
+  }
+  const by = put(it.a) - it.a
+  if (it.row == 'big') { const b = job.big[it.i]; b[0] = round(b[0] + by); if (b[1] != null) b[1] = round(b[1] + by); return }
+  const c = job.caps[it.i]
+  c.lines.forEach(l => l[2] = l[2].map(t => round(t + by))); c.end = round(c.end + by)
+  job.caps.sort((x, y) => start(x) - start(y)); sel = {row: 'caps', i: job.caps.indexOf(c)}
+}
+function grab(ev, it, e) {
+  if (ev.button) return
+  const edge = ev.target.tagName == 'I', x0 = ev.clientX, px = $('tl').clientWidth, left = e.offsetLeft, width = e.offsetWidth
+  let d = 0
+  e.setPointerCapture(ev.pointerId)
+  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; edge ? e.style.width = Math.max(width + d, 6) + 'px' : e.style.left = left + d + 'px' }
+  e.onpointercancel = () => { e.onpointermove = null; draw() }
+  e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; edit(() => move(it, d / px * total(), edge)); draw() }
+}
+function remove() {
+  if (!sel) return
+  const {row, i} = sel; sel = null
+  edit(() => job[row].splice(i, 1))
+}
+
+// ---- buttons
+$('tl').addEventListener('pointerdown', e => {
+  if (e.target.closest('.it')) return
+  const go = m => { pause(); const r = $('tl').getBoundingClientRect(); seek((m.clientX - r.left) / r.width * total()) }
+  go(e); const stop = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', stop) }
+  addEventListener('pointermove', go); addEventListener('pointerup', stop)
+})
+$('play').onclick = toggle
+$('undo').onclick = () => step(past, future)
+$('redo').onclick = () => step(future, past)
+$('fresh').onclick = () => open(clip, true).catch(e => say(e.message, true))
+$('del').onclick = remove
+$('clip').onchange = () => { document.activeElement.blur(); open($('clip').value).catch(e => { say(e.message, true); $('clip').value = clip }) }
+$('look').onchange = () => edit(() => { job.look = $('look').value })
+for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v], ['title', v => job.title = v]]) $(id).onchange = () => edit(() => set($(id).value.trim()))
+$('ad').onchange = () => edit(() => { $('ad').checked ? job.ad = true : delete job.ad })
+$('addsfx').onclick = () => edit(() => { (job.sfx ||= []).push([round(toSrc(now())), $('snd').value]); sel = {row: 'sfx', i: job.sfx.length - 1} })
+$('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
+$('addcap').onclick = () => edit(() => {
+  const a = round(toSrc(now())), c = {lines: [['w', 'NEW CAPTION', [a, round(a + .2)]]], end: round(a + 1.2)}
+  job.caps.push(c); job.caps.sort((x, y) => start(x) - start(y)); sel = {row: 'caps', i: job.caps.indexOf(c)}
+})
+$('frame').onclick = async () => {
+  pause(); $('frame').disabled = true; say('Rendering this frame…')
+  try {
+    const b = await api('/api/frame', {clip, job, t: held})
+    URL.revokeObjectURL($('exact').src); $('exact').src = URL.createObjectURL(b); $('exact').hidden = false; say('This is the exact frame')
+  } catch (e) { say(e.message, true) }
+  $('frame').disabled = false
+}
+$('render').onclick = async () => {
+  try { await api('/api/render', {clip, job}); watch() } catch (e) { say(e.message, true) }
+}
+async function watch() {
+  $('render').disabled = true; $('folder').hidden = true
+  for (;;) {
+    let r
+    try { r = await api('/api/render') } catch { say('Clip Fixer stopped. Open it again.', true); break }
+    if (r.state == 'running') say(`Rendering… ${Math.round(Date.now() / 1000 - r.started)}s`)
+    else { if (r.state == 'done') { say(`Done in ${r.took}s`); $('folder').hidden = false } else if (r.error) say(r.error, true); break }
+    await new Promise(ok => setTimeout(ok, 1000))
+  }
+  $('render').disabled = false
+}
+$('folder').onclick = () => api('/api/folder', {clip}).catch(e => say(e.message, true))
+addEventListener('keydown', e => {
+  if (e.target.matches('input:not([type=checkbox],[type=range]),select')) return
+  if (e.key == ' ' && !e.target.matches('button:not(.it),input')) { e.preventDefault(); toggle() }
+  else if (e.key == 'Delete') remove()
+  else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }
+  else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }
+})
+
+;(async () => {
+  const [list, s] = await Promise.all([api('/api/clips'), api('/api/setup')])
+  setup = s
+  for (const [k, v] of Object.entries(s.styles)) $('look').add(new Option(v.label, k))
+  for (const k of Object.keys(s.sfx)) $('snd').add(new Option(k, k))
+  if (!list.length) return say('No clips found. Make one with /ytclips first.', true)
+  const groups = {}
+  for (const c of list) {
+    if (!groups[c.campaign]) { groups[c.campaign] = Object.assign(document.createElement('optgroup'), {label: c.campaign}); $('clip').append(groups[c.campaign]) }
+    groups[c.campaign].append(new Option(`${c.name}: ${c.pov}`, c.clip))
+  }
+  await Promise.all(['200px "Baloo2XB"', '200px "Bebas Neue"', '200px "Poppins ExtraBold"'].map(f => document.fonts.load(f)))
+  const want = new URLSearchParams(location.search).get('clip')
+  if (list.some(c => c.clip == want)) $('clip').value = want
+  await open($('clip').value)
+  paint()
+  if ((await api('/api/render')).state == 'running') watch()
+})().catch(e => say(e.message, true))
+</script>
+</html>

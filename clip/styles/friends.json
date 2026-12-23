@@ -1,0 +1,10 @@
+{
+ "label": "Friends (xChocoBars)",
+ "font": "Poppins ExtraBold",
+ "size": 100,
+ "hook_size": 104,
+ "upper": false,
+ "limit": 20,
+ "line_h": 92,
+ "rules": "Two or more people talk. Each friend has a colour, a round face or their own camera. Pop when a face appears, boom on the punch."
+}

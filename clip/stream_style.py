@@ -1,0 +1,199 @@
+"""Streamer looks studied from the creators' own Shorts (fortnite_research\\REPORT.md): facecam over gameplay, under the white bar.
+What makes them work is the PUNCH: at the punchline the hook goes away, the camera grows, one boom hits, friends' faces come in.
+
+  python stream_style.py job.json out.mp4     (job times are seconds in the source file)
+Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps, words, shift) plus:
+  pov, title, ad   the white bar (user's rule: always there; it carries the POV line, creator names and whatever the campaign requires).
+         It never leaves the screen. With a bar, `hook` is not drawn. game_x may be [small camera, big camera]
+  look   "seam" (JoshSeki: rounded lower case, hook on the seam) | "friends" (xChocoBars: colour per speaker) | "caps" (Jynxzi: tall capitals)
+  credit small creator name (campaigns usually need it on screen or in the caption)
+  hook   [line, line]; "caps" look: wrap words in *stars* to colour them
+  big    [[start, end], ...] times when the camera is large. The hook goes away at the first one. Omit end = to the end of the clip
+  who    {"josh": {"color": "RRGGBB", "face": [file, second, [x,y,w,h]]}}; a caption with "who": "josh" gets that colour and round face
+  guests [{"src": file, "at": source second in that file for start, "start": t, "end": t, "cam": [x,y,w,h]}] friends' cameras, bottom half
+  sfx    1-3 only: boom on the punch, pop when a face or message appears
+Caption "shout": true = capitals and bigger. Caption "hot": true = the style's accent colour.
+"""
+import json, os, re, subprocess, sys, textwrap
+
+from pov_style import BAR, DEBLOCK, SFX, SFX_DIR, align, load_styles, out_time, ts
+from clip_tools import load_words
+
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+# styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
+# Optional: words (at most this many on screen at a time), edge (outline), accent (RRGGBB of a "hot" caption), on_seam, cam_h [small, big]
+LOOKS = {k: v for k, v in load_styles().items() if "font" in v}
+HOOK_COLOURS = ("40FF40", "FFF000")
+
+
+def layout(job):
+    """(top of the picture, camera height before the punch, after it)"""
+    top = BAR if job.get("pov") else 0
+    return (top, *LOOKS[job["look"]].get("cam_h", (700, 886 if top else 980)))
+
+
+def bgr(rgb):
+    return rgb[4:6] + rgb[2:4] + rgb[0:2]
+
+
+def phrases(cap, limit, most=99):
+    """Whole phrases that appear when their first word is spoken, two lines at most: [(start, [line, ...])]."""
+    out = []
+    for w, t in ((w, t) for line in cap["lines"] for w, t in zip(line[1].split(), line[2])):
+        if not out or t - out[-1][2] > 2.5 or len(out[-1][1]) >= most or len(textwrap.wrap(" ".join(out[-1][1] + [w]), limit)) > 2:
+            out.append([t, [w], t])
+        else:
+            out[-1][1].append(w)
+            out[-1][2] = t
+    done = []
+    for t, ws, _ in out:
+        text = " ".join(ws)
+        width = limit if len(text) <= limit else next(n for n in range(len(text) // 2, limit + 1) if len(textwrap.wrap(text, n)) <= 2)
+        done.append((t, textwrap.wrap(text, width)))   # two lines of about the same length
+    return done
+
+
+def windows(job):
+    end = job["segs"][-1][1]
+    return [[w[0], w[1] if len(w) > 1 else end] for w in job.get("big", [])]
+
+
+def pieces(job):
+    """Split the segments wherever the camera changes size: [(start, end, is_big)]."""
+    out = []
+    for a, b in job["segs"]:
+        cuts = sorted({a, b, *(t for w in windows(job) for t in w if a < t < b)})
+        out += [(x, y, any(s <= x < e for s, e in windows(job))) for x, y in zip(cuts, cuts[1:])]
+    return out
+
+
+def build(job):
+    style = LOOKS[job["look"]]
+    font, size, hook_size, upper, limit, line_h = (style[k] for k in ("font", "size", "hook_size", "upper", "limit", "line_h"))
+    segs, ev = job["segs"], []
+    top, SMALL, BIG = layout(job)
+    o = lambda t: out_time(segs, t)
+    if "words" in job:
+        align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
+    end = sum(b - a for a, b in segs)
+    big = windows(job)
+    add = lambda layer, a, b, tags, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},T,,0,0,0,,{{{tags}}}{text}")
+    case = str.upper if upper else str.lower
+    if top:
+        add(5, 0, end, "\\an7\\pos(0,0)\\bord0\\shad0\\p1", f"m 0 0 l 1080 0 1080 {BAR - 6} 700 {BAR + 3} 300 {BAR - 5} 0 {BAR}")
+        ink = "\\fnArial\\b1\\1c&H000000&\\bord0.8\\shad0\\3c&H000000&"
+        for k, line in enumerate(job["pov"]):
+            add(6, 0, end, f"\\move(540,{142 + 70 * k - BAR},540,{142 + 70 * k},0,280){ink}\\i1\\fs64", line)
+        add(6, 0, end, f"\\move(540,{284 - BAR},540,284,0,280){ink}\\fs48", job["title"] + ("   #ad" if job.get("ad") else ""))
+    elif job.get("hook"):
+        colours, stop = iter(HOOK_COLOURS), o(big[0][0]) if big else end
+        for k, line in enumerate(job["hook"]):
+            text = re.sub(r"\*(.+?)\*", lambda m: f"{{\\1c&H{bgr(next(colours))}&}}{m[1]}{{\\1c&HFFFFFF&}}", line.upper() if upper else line)
+            y = SMALL + (k - (len(job["hook"]) - 1) / 2) * line_h * hook_size / size
+            add(4, 0, stop, f"\\pos(540,{y:.0f})\\fs{hook_size}\\bord9\\shad3", text)
+    if job.get("credit"):
+        add(4, 0, end, "\\pos(540,1500)\\fs44\\bord4\\1a&H40&", job["credit"])
+    faces = []
+    for c in job["caps"]:
+        who = job.get("who", {}).get(c.get("who"), {})
+        ph = phrases(c, limit, style.get("words", 99))
+        for i, (t, lines) in enumerate(ph):
+            stop = ph[i + 1][0] if i + 1 < len(ph) else c["end"]
+            a, b, mid = o(t), o(stop), (t + stop) / 2   # a phrase that starts just before the punch belongs to the big layout
+            seam = BIG if any(s <= mid < e for s, e in big) else SMALL
+            y = top + seam + (210 if job.get("hook") and not top and seam == SMALL else 80) + (150 if who.get("face") else 0)
+            if any(g["start"] <= mid < g["end"] for g in job.get("guests", [])):
+                y = top + seam - 15   # on the line between the two cameras, clear of both faces
+            if style.get("on_seam"):
+                y = top + seam - (len(lines) - 1) * line_h / 2
+            fs = round(size * 1.12) if c.get("shout") else size
+            fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF")) if c.get("hot") else "FFFFFF", "000000")
+            pop = f"\\fscx82\\fscy82\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)"
+            for k, text in enumerate(lines):
+                add(3, a, b, f"\\pos(540,{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text))
+            if who.get("face"):
+                faces.append((c["who"], a, b, y - 140))
+    head = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "", "[V4+ Styles]",
+            "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
+            f"Style: T,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,8,0,5,0,0,0,1", "",
+            "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"]
+    return "\n".join(head + ev) + "\n", faces
+
+
+def fit(cam, w, h):
+    """Largest centred box of shape w:h inside the camera rectangle."""
+    x, y, cw, ch = cam
+    nw, nh = (cw, cw * h / w) if cw * h / w <= ch else (ch * w / h, ch)
+    return f"crop={round(nw / 2) * 2}:{round(nh / 2) * 2}:{round(x + (cw - nw) / 2)}:{round(y + (ch - nh) / 2)}"
+
+
+def main(jobfile, out):
+    job = json.load(open(jobfile, encoding="utf8"))
+    os.chdir(os.path.dirname(os.path.abspath(jobfile)))
+    text, faces = build(job)
+    ass = os.path.splitext(os.path.basename(jobfile))[0] + ".ass"
+    open(ass, "w", encoding="utf8").write(text)
+    total, sh, gy = sum(b - a for a, b in job["segs"]), job.get("src_h", 1080), job.get("game_y", 0)
+    o = lambda t: out_time(job["segs"], t)
+    f, inputs, pcs = "", ["-i", job["src"]], pieces(job)
+    top, SMALL, BIG = layout(job)
+    gx = job.get("game_x", 0.5)
+    gx = gx if isinstance(gx, list) else [gx, gx]
+    for i, (a, b, is_big) in enumerate(pcs):
+        ch = BIG if is_big else SMALL
+        gh = 1920 - top - ch
+        gw = round((sh - gy) * 1080 / gh / 2) * 2
+        f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps=60,split[c{i}][g{i}];[c{i}]{fit(job['cam'], 1080, ch)},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
+              f"[g{i}]crop={gw}:{sh - gy}:(iw-{gw})*{gx[is_big]}:{gy},scale=1080:{gh}:flags=lanczos[gg{i}];[cc{i}][gg{i}]vstack,pad=1080:1920:0:{top}:black,setsar=1[v{i}];")
+    f += "".join(f"[v{i}]" for i in range(len(pcs))) + f"concat=n={len(pcs)}:v=1:a=0[base];"
+    last, n = "base", 1
+    guests = job.get("guests", [])
+    for k, g in enumerate(guests):
+        side = [h for h in guests if h["start"] < g["end"] and g["start"] < h["end"]]   # guests on screen together share the width
+        w, t0, t1 = 1080 // len(side), o(g["start"]), o(g["end"])
+        y0 = top + (BIG if any(s <= g["start"] < e for s, e in windows(job)) else SMALL)
+        inputs += ["-ss", str(g["at"]), "-t", f"{t1 - t0:.3f}", "-i", g["src"]]
+        f += (f"[{n}:v]{fit(g['cam'], w, 1920 - y0)},{DEBLOCK},scale={w}:{1920 - y0}:flags=spline,unsharp=9:9:0.8:5:5:0,setsar=1,fps=60,setpts=PTS-STARTPTS+{t0:.3f}/TB[q{k}];"
+              f"[{last}][q{k}]overlay={w * side.index(g)}:{y0}:eof_action=pass:enable='between(t,{t0:.3f},{t1:.3f})'[o{k}];")
+        last, n = f"o{k}", n + 1
+    for k, name in enumerate(dict.fromkeys(x[0] for x in faces)):
+        src, at, cam = job["who"][name]["face"]
+        inputs += ["-ss", str(at), "-i", src]
+        spots = [x for x in faces if x[0] == name]
+        # round picture with a ring in the speaker's colour
+        r, g, b = (int(job["who"][name]["color"][i:i + 2], 16) for i in (0, 2, 4))
+        ring = lambda ch, v: f"if(gt(hypot(X-90,Y-90),80),{v},{ch}(X,Y))"
+        f += (f"[{n}:v]trim=end_frame=1,{fit(cam, 180, 180)},scale=180:180:flags=spline,format=gbrap,"
+              f"geq=r='{ring('r', r)}':g='{ring('g', g)}':b='{ring('b', b)}':a='255*clip(90-hypot(X-90,Y-90),0,1)',loop=-1:1:0,fps=60,trim=duration={total:.3f},setpts=PTS-STARTPTS[f{k}];")
+        ys = "+".join(f"{y - 90}*between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, y in spots)
+        on = "+".join(f"between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, _ in spots)
+        f += f"[{last}][f{k}]overlay=450:'{ys}':eval=frame:enable='gt({on},0)'[p{k}];"
+        last, n = f"p{k}", n + 1
+    f += f"[{last}]ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
+    for i, (a, b) in enumerate(job["segs"]):
+        f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
+    f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000[voice];"
+    sfx = job.get("sfx", [])
+    for k, (t, name, *gain) in enumerate(sfx):
+        file, lead, vol = SFX[name]
+        inputs += ["-i", SFX_DIR + file]
+        f += f"[{n + k}:a]atrim={lead},asetpts=PTS-STARTPTS,aresample=48000,volume={vol * (gain[0] if gain else 1):.3f},adelay={round(o(t) * 1000)}:all=1[s{k}];"
+    f += "[voice]" + "".join(f"[s{k}]" for k in range(len(sfx))) + f"amix=inputs={len(sfx) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
+    os.makedirs("fonts_tmp", exist_ok=True)   # ffmpeg's ass filter cannot take C:\ paths, so the fonts are copied next to the job
+    for x in os.listdir(FONTS):
+        if x.endswith(".ttf") and not os.path.exists(f"fonts_tmp/{x}"):
+            open(f"fonts_tmp/{x}", "wb").write(open(os.path.join(FONTS, x), "rb").read())
+    tmp = os.path.splitext(out)[0] + ".part.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f, "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "fast",
+                    "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmp], check=True)
+    os.replace(tmp, out)
+
+
+if __name__ == "__main__":
+    demo = {"segs": [[0, 10], [20, 30]], "big": [[5, 8], [25]]}
+    assert pieces(demo) == [(0, 5, False), (5, 8, True), (8, 10, False), (20, 25, False), (25, 30, True)]
+    assert phrases({"lines": [["w", "OH NO, MY GAME", [1, 1.2, 1.4, 1.6]]]}, 22) == [(1, ["OH NO, MY GAME"])]
+    assert phrases({"lines": [["w", "WAIT WHY ARE WE STACKED HERE", [1, 1, 1, 1, 1, 1]]]}, 20) == [(1, ["WAIT WHY ARE WE", "STACKED HERE"])]
+    assert "&H40FF40&}$0" in build({"look": "caps", "segs": [[0, 1]], "caps": [], "hook": ["a *$0* b"]})[0]
+    assert fit([0, 0, 400, 260], 1080, 1080) == "crop=260:260:70:0" and bgr("112233") == "332211"
+    main(sys.argv[1], os.path.abspath(sys.argv[2]))

@@ -1,0 +1,176 @@
+"""POV style (studied from youtube.com/shorts/TjTLPB3Jxhg): white top bar with a POV line, word-by-word
+captions with a glowing key line, *story notes*. For 9:16 sources that have captions burned in low down.
+
+  python pov_style.py job.json out.mp4     (all job times are seconds in the source file)
+  python pov_style.py job.json out.mp4 --sound     (redo only the sound of an already rendered out.mp4)
+job: src, keep (optional, 1300 if the source has 3-line captions), segs [[start,end]], card [start,end], hold, pov [line, line], title, end_line [line, line],
+     caps [{"end": t, "lines": [[style, "TEXT", [one start time per word]]]}], notes [[start, end, "TEXT"]]
+styles: w (plain white), red, gold, blue, green
+Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off the top, stack the facecam over the gameplay (16:9 source). card/end_line/hold are optional.
+"src_h": source height if not 1080. "ad": true prints #ad in the bar, ONLY when the campaign rules ask for it.
+Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
+Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
+"""
+import difflib, json, os, re, subprocess, sys
+
+from clip_tools import load_words
+
+BAR, KEEP = 330, 1390          # bar height; source rows kept (burned-in captions start at about 1400)
+CAP_Y, NOTE_Y = 1400, 1585
+SFX_DIR = "C:/Users/pcx/Music/clips/"
+# name: (file, seconds of silence before the hit, volume that sits under a -15 LUFS voice)
+SFX = {"boom": ("vine-boom.mp3", 0.08, 0.5), "whoosh": ("whoosh-wind.mp3", 0.08, 0.9), "ding": ("ding-sound-effect_2.mp3", 0.14, 0.7),
+       "pop": ("pop_7e9Is8L.mp3", 0.04, 0.8), "riser": ("popular-riser-metallic-sound-effect.mp3", 0.12, 0.45),
+       "awkward": ("awkward-moment.mp3", 0.0, 0.9), "faaah": ("faaah.mp3", 0.1, 0.4), "wow": ("anime-wow-sound-effect.mp3", 0.17, 0.5),
+       "rizz": ("blush-rizz-sound-effect.mp3", 0.2, 0.4), "correct": ("correct.mp3", 0.07, 0.4), "core": ("core-sound-effect.mp3", 0.05, 0.8),
+       "pay": ("apple-pay-sound-effect-original.mp3", 0.09, 0.45)}
+# small facecams are blown up 2-3x: remove the stream's compression blocks first (plain filters, no AI)
+DEBLOCK = "deblock=filter=strong:block=8:alpha=0.14:beta=0.09:gamma=0.08:delta=0.06,nlmeans=s=3.5:p=5:r=7"
+STYLES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "styles")   # one file per look: fonts, colours, sizes, and the rules for using it
+
+
+def load_styles():
+    return {f[:-5]: json.load(open(os.path.join(STYLES, f), encoding="utf8")) for f in sorted(os.listdir(STYLES)) if f.endswith(".json")}
+
+
+KEYS = load_styles()["pov"]["keys"]
+
+
+def ts(t):
+    c = round(t * 100)
+    return f"{c // 360000}:{c // 6000 % 60:02}:{c // 100 % 60:02}.{c % 100:02}"
+
+
+def out_time(segs, t):
+    at = 0
+    for a, b in segs:
+        if t <= b:
+            return at + max(t - a, 0)
+        at += b - a
+    return at
+
+
+def words(text, starts, t0):
+    parts = text.split()
+    assert len(parts) == len(starts), f"{len(parts)} words but {len(starts)} times: {text}"
+    return " ".join(f"{{\\alpha&HFF&\\t({round((s - t0) * 1000)},{round((s - t0) * 1000) + 130},\\alpha&H00&)}}{p}"
+                    for p, s in zip(parts, starts))
+
+
+def norm(t):
+    return re.sub(r"[^a-z0-9]", "", t.lower())
+
+
+def align(caps, heard, segs):
+    """Give every caption word the start time of the matching heard word; unheard words are spread between their neighbours."""
+    heard = [(s, norm(t)) for s, _, t in heard if norm(t) and any(a <= s <= b for a, b in segs)]
+    want = [norm(w) for c in caps for l in c["lines"] for w in l[1].split()]
+    at = [None] * len(want)
+    for m in difflib.SequenceMatcher(None, want, [t for _, t in heard], autojunk=False).get_matching_blocks():
+        for k in range(m.size):
+            at[m.a + k] = heard[m.b + k][0]
+    known = [i for i, t in enumerate(at) if t is not None]
+    assert len(known) >= 0.6 * len(want), f"only {len(known)} of {len(want)} caption words were heard: check the text, segs and shift"
+    for i, t in enumerate(at):
+        if t is None:
+            p, n = max((k for k in known if k < i), default=None), min((k for k in known if k > i), default=None)
+            at[i] = at[n] - 0.25 * (n - i) if p is None else at[p] + 0.25 * (i - p) if n is None else at[p] + (at[n] - at[p]) * (i - p) / (n - p)
+    it = iter(at)
+    for c in caps:
+        for l in c["lines"]:
+            t = [next(it) for _ in l[1].split()]
+            l[2:] = l[2:] or [t]  # times written in the job win
+    for c, nxt in zip(caps, caps[1:] + [None]):
+        last = c["lines"][-1][2][-1]
+        seg_end = next((b for a, b in segs if a <= last <= b), last + 1)
+        c.setdefault("end", min(last + 1.2, seg_end, nxt["lines"][0][2][0] if nxt else seg_end))
+
+
+def build(job):
+    ev, segs = [], job["segs"]
+    if "words" in job:
+        align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
+    o = lambda t: out_time(segs, t)
+    end = sum(b - a for a, b in segs)
+    add = lambda layer, a, b, style, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},,0,0,0,,{text}")
+    drop = lambda y: f"\\move(540,{y - BAR},540,{y},0,280)"
+    add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {BAR - 6} 700 {BAR + 3} 300 {BAR - 5} 0 {BAR}{{\\p0}}")
+    for k, line in enumerate(job["pov"]):
+        add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}}}{line}")
+    add(6, 0, end, "Show", f"{{{drop(284)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
+    for c in job["caps"]:
+        hs = [KEYS[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
+        y, t0, t1 = CAP_Y - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
+        glow = next((KEYS[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
+        for (s, text, st), h in zip(c["lines"], hs):
+            font, size, _, sp = KEYS[s]
+            body = words(text, [o(x) for x in st], t0)
+            base = f"\\pos(540,{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b1\\fad(0,180)"
+            if s == "gold":
+                base += "\\i1"
+            add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}")
+            add(3, t0, t1, "Cap", f"{{{base}\\3c&H000000&\\bord{6 if s == 'red' else 2.5}\\blur1}}{body}")
+            y += h
+    for a, b, text in job.get("notes", []):
+        add(2, o(a), o(b), "Note", f"{{\\pos(540,{NOTE_Y})\\fad(250,250)\\bord9\\blur12}}*{text}*")
+        add(3, o(a), o(b), "Note", f"{{\\pos(540,{NOTE_Y})\\fad(250,250)}}*{text}*")
+    if "card" in job:
+        total = end + job["card"][1] - job["card"][0] + job["hold"]
+        add(6, end, total, "End", "{\\pos(540,470)}" + "\\N".join(job["end_line"]))
+    st = lambda n, f, z, c, oc, b, i, sp, ob: f"Style: {n},{f},{z},&H00{c},&H00{c},&H00{oc},&H00000000,{b},{i},0,0,100,100,{sp},0,1,{ob},0,5,0,0,0,1"
+    return "\n".join(["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "", "[V4+ Styles]",
+        "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
+        st("Bar", "Arial", 20, "FFFFFF", "000000", 0, 0, 0, 5), st("Pov", "Arial", 64, "000000", "000000", 1, 1, 1, 0.8),
+        st("Show", "Arial", 48, "000000", "000000", 1, 0, 0, 0), st("Cap", "Arial", 58, "FFFFFF", "000000", 1, 0, 8, 2),
+        st("Note", "Arial", 42, "FFFFFF", "000000", 1, 1, 5, 2), st("End", "Segoe UI Semibold", 72, "FFFFFF", "000000", 0, 0, 0, 2),
+        "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"] + ev) + "\n"
+
+
+def main(jobfile, out, sound_only=False):
+    job = json.load(open(jobfile, encoding="utf8"))
+    os.chdir(os.path.dirname(os.path.abspath(jobfile)))
+    ass = os.path.splitext(os.path.basename(jobfile))[0] + ".ass"
+    open(ass, "w", encoding="utf8").write(build(job))
+    parts, f = job["segs"] + ([job["card"]] if "card" in job else []), ""
+    hold, cam = job.get("hold", 0), job.get("cam")
+    for i, (a, b) in enumerate(parts):
+        if sound_only:
+            f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
+            continue
+        if cam:
+            x, y, w, h = cam
+            ch = round(1080 * h / w / 2) * 2
+            gh = 1920 - BAR - ch
+            gy, sh = job.get("game_y", 0), job.get("src_h", 1080)  # gy = rows cut off the top (game logo, HUD)
+            gw = round((sh - gy) * 1080 / gh / 2) * 2
+            f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,split[c{i}][g{i}];[c{i}]crop={w}:{h}:{x}:{y},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
+                  f"[g{i}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{i}];"
+                  f"[cc{i}][gg{i}]vstack,pad=1080:1920:0:{BAR}:black,setsar=1[v{i}];")
+        view = f",crop=1080:{job.get('keep', KEEP)}:0:0,pad=1080:1920:0:{BAR}:black" if i < len(job["segs"]) else ""
+        if not cam:
+            f += f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS{view},setsar=1[v{i}];"
+        f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
+    n = range(len(parts))
+    f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
+    if not sound_only:
+        f += f"[cv]tpad=stop_mode=clone:stop_duration={hold},ass={ass},format=yuv420p[v];"
+    f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur={hold}[voice];"
+    sfx, first = job.get("sfx", []), 2 if sound_only else 1  # sound_only: input 1 is the finished video
+    for k, (t, name, *gain) in enumerate(sfx):
+        file, lead, vol = SFX[name]
+        f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,aresample=48000,volume={vol * (gain[0] if gain else 1):.3f},adelay={round(out_time(job['segs'], t) * 1000)}:all=1[s{k}];"
+    f += "[voice]" + "".join(f"[s{k}]" for k in range(len(sfx))) + f"amix=inputs={len(sfx) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
+    inputs = ["-i", job["src"]] + (["-i", out] if sound_only else []) + [x for e in sfx for x in ("-i", SFX_DIR + SFX[e[1]][0])]
+    video = ["-map", "1:v", "-c:v", "copy"] if sound_only else ["-map", "[v]", "-c:v", "libx264", "-preset", "fast", "-crf", "17"]
+    tmp = os.path.splitext(out)[0] + ".part.mp4"  # a half-written file never carries the final name
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f, *video, "-map", "[a]", "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart", "-shortest", tmp], check=True)
+    os.replace(tmp, out)
+
+
+if __name__ == "__main__":
+    assert out_time([[0, 8], [16, 20]], 17) == 9 and ts(61.5) == "0:01:01.50"
+    demo = [{"lines": [["w", "OH NO"], ["red", "MY BRAINROT"]]}]
+    align(demo, [(1, 1, "oh"), (1.5, 2, "no"), (2, 2, "my"), (2.4, 3, "brain")], [[0, 9]])
+    assert demo[0]["lines"][0][2] == [1, 1.5] and demo[0]["lines"][1][2] == [2, 2.25] and demo[0]["end"] == 3.45
+    main(sys.argv[1], os.path.abspath(sys.argv[2]), "--sound" in sys.argv)

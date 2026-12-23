@@ -1,0 +1,36 @@
+{
+ "label": "POV bar (Lighthouse)",
+ "keys": {
+  "red": [
+   "Chiller",
+   150,
+   "2020FF",
+   4
+  ],
+  "gold": [
+   "Georgia",
+   100,
+   "20B8FF",
+   4
+  ],
+  "blue": [
+   "Impact",
+   100,
+   "FF8A20",
+   10
+  ],
+  "green": [
+   "Impact",
+   100,
+   "40E040",
+   10
+  ],
+  "w": [
+   "Arial",
+   58,
+   "101010",
+   8
+  ]
+ },
+ "rules": "Drama episodes and 9:16 sources with burned-in captions. 1-3 short lines per caption, one glowing key phrase: red danger, blue question, gold money or irony, green calm. 1-3 small notes."
+}

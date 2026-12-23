@@ -1,0 +1,375 @@
+"""Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
+Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
+import copy, json, math, mimetypes, os, re, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SKILL = os.path.expanduser("~/.claude/skills/clip")
+sys.path.insert(0, SKILL)
+import pov_style, stream_style
+
+ROOT = "C:/Users/pcx/Videos/clips"
+OURS = (".fix.json", ".render.json", ".frame.json")
+STYLES = pov_style.load_styles()
+frame_lock, render_lock = threading.Lock(), threading.Lock()
+render = {"state": "idle"}
+
+
+def is_pov(job):
+    return job.get("look", "pov") == "pov"
+
+
+# ---- checks -------------------------------------------------------------------------------------------------------------
+
+def files(job):
+    """Every video a job reads."""
+    return ([job.get("src")] + [g.get("src") for g in job.get("guests", [])]
+            + [w["face"][0] for w in job.get("who", {}).values() if w.get("face")])
+
+
+def check(job, original):
+    """Raise ValueError with a reason the user can read."""
+    def need(ok, why):
+        if not ok:
+            raise ValueError(why)
+
+    def walk(x):
+        if isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+        elif isinstance(x, float):
+            need(math.isfinite(x), "A number is not valid")
+
+    walk(job)
+    # these texts end up inside a subtitle file, where { } \ are commands
+    texts = [*job["pov"], job["title"], *(l[1] for c in job["caps"] for l in c["lines"]), *(n[2] for n in job.get("notes", [])),
+             *job.get("hook", []), *job.get("end_line", []), job.get("credit", "")]
+    need(all(isinstance(t, str) and not re.search(r"[{}\\\r\n]", t) for t in texts), "Text cannot contain { } \\ or a line break")
+    need(len(job["pov"]) == 2 and job["pov"][0].strip(), "The white bar needs its POV line")
+    need(job["title"].strip(), "The white bar needs the creator name")
+    need(is_pov(job) or job["look"] in stream_style.LOOKS, "Unknown style")
+    need(is_pov(job) or job.get("cam"), "This style needs a facecam, and this clip has none")
+    need(job["segs"] and all(0 <= a < b for a, b in job["segs"]), "A cut ends before it starts")
+    need(all(a[1] <= b[0] for a, b in zip(job["segs"], job["segs"][1:])), "Cuts must be in time order")
+    for c in job["caps"]:
+        need(c["lines"], "A caption is empty")
+        for style, text, times in c["lines"]:
+            need(style in pov_style.KEYS, "Unknown caption colour")
+            need(text.split() and len(text.split()) == len(times), f"Caption words and times do not match: {text}")
+        need(c["end"] > c["lines"][0][2][0], "A caption ends before it starts")
+    for t, name, *gain in job.get("sfx", []):
+        need(name in pov_style.SFX and t >= 0, f"Unknown sound: {name}")
+        need(not gain or 0 <= gain[0] <= 3, "Sound volume must be between 0 and 300%")
+    need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
+
+
+def warnings(job, rules):
+    out = []
+    if len(job.get("sfx", [])) > 3:
+        out.append(f"{len(job['sfx'])} sound effects. Pros use 1 to 3 per clip.")
+    for line in rules.splitlines():
+        if "#ad" in line.lower() and "nothing about" not in line.lower() and not job.get("ad"):
+            out.append(f"#ad is off, and the campaign rules mention it: “{line.strip()[:160]}”")
+        # shortcut: plain word match, so it only warns; Claude reads the whole rules file once live editing exists
+        if re.search(r"\b(ban|banned|not allowed|don't|do not|no)\b.*\b(caption|subtitle|overlay|edits?\b|editing)", line, re.I):
+            out.append(f"The rules may ban edits or captions: “{line.strip()[:160]}”")
+    return out
+
+
+# ---- job files ----------------------------------------------------------------------------------------------------------
+
+def find(clip):
+    """Full path of a job file, or None if it is not one of ours."""
+    root = os.path.realpath(ROOT)
+    path = os.path.realpath(os.path.join(root, clip or ""))
+    ok = path.startswith(root + os.sep) and os.path.basename(os.path.dirname(path)) == "work" and path.endswith(".json") and not path.endswith(OURS)
+    return path if ok and os.path.isfile(path) else None
+
+
+def read(path):
+    with open(path, encoding="utf8") as f:
+        return json.load(f)
+
+
+def write(path, job):
+    with open(path + ".tmp", "w", encoding="utf8") as f:
+        json.dump(job, f, ensure_ascii=False, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def clips():
+    out = []
+    for camp in sorted(os.listdir(ROOT)):
+        work = os.path.join(ROOT, camp, "work")
+        for name in os.listdir(work) if os.path.isdir(work) else []:
+            path = os.path.join(work, name)
+            if not name.endswith(".json") or name.endswith(OURS):
+                continue
+            try:
+                job = read(path)
+            except ValueError:
+                continue
+            if isinstance(job, dict) and {"src", "segs", "caps", "pov", "title"} <= job.keys() and os.path.isfile(os.path.join(work, job["src"])):
+                out.append({"clip": f"{camp}/work/{name}", "campaign": camp, "name": name[:-5], "pov": " ".join(job["pov"]), "at": os.path.getmtime(path),
+                            "edited": os.path.isfile(path[:-5] + ".fix.json")})
+    return sorted(out, key=lambda c: -c["at"])
+
+
+def load(path, fresh=False):
+    """The user's working copy, or the original with a written time for every caption word."""
+    fix = path[:-5] + ".fix.json"
+    if os.path.isfile(fix) and not fresh:
+        return read(fix)
+    job = read(path)
+    if "words" in job:
+        words = pov_style.load_words(os.path.join(os.path.dirname(path), job.pop("words")))
+        shift = job.pop("shift", 0)
+        pov_style.align(job["caps"], [(s + shift, e, t) for s, e, t in words], job["segs"])
+    job.setdefault("look", "pov")
+    return job
+
+
+def fit_pov(job):
+    """The POV style draws every line as it is, so long lines from the other styles are split."""
+    if is_pov(job):
+        for c in job["caps"]:
+            lines = []
+            for style, text, times in c["lines"]:
+                parts, k = textwrap.wrap(text, 19, break_long_words=False, break_on_hyphens=False) if len(text) > 22 else [text], 0
+                for p in parts:
+                    n = len(p.split())
+                    lines.append([style, p, times[k:k + n]])
+                    k += n
+            c["lines"] = lines
+    return job
+
+
+def rules_of(path):
+    f = os.path.join(os.path.dirname(os.path.dirname(path)), "rules.txt")
+    if not os.path.isfile(f):
+        return ""
+    with open(f, encoding="utf8", errors="replace") as h:
+        return h.read()
+
+
+def view(job, path):
+    """What the page needs to draw the clip: the renderer's own subtitles and its crop boxes."""
+    text = (pov_style.build if is_pov(job) else lambda j: stream_style.build(j)[0])(copy.deepcopy(job))
+    cam, bar = job.get("cam"), pov_style.BAR
+    gx = job.get("game_x", 0.5)
+    if is_pov(job):
+        gx = gx[0] if isinstance(gx, list) else gx
+        ch = round(1080 * cam[3] / cam[2] / 2) * 2 if cam else 0
+        boxes = [{"cam": cam, "h": ch, "gx": gx}] * 2
+    else:
+        gx = gx if isinstance(gx, list) else [gx, gx]
+        bar, *sizes = stream_style.layout(job)
+        boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
+    rules = rules_of(path)
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP), "rules": rules, "warnings": warnings(job, rules)}
+
+
+def reversed_crop(text):
+    w, h, x, y = text.removeprefix("crop=").split(":")
+    return x, y, w, h
+
+
+# ---- rendering ----------------------------------------------------------------------------------------------------------
+
+def slice_segs(segs, start, end):
+    """The parts of the source that play between two moments of the finished clip."""
+    out, at = [], 0
+    for a, b in segs:
+        x, y = max(a, a + start - at), min(b, a + end - at)
+        if y > x:
+            out.append([x, y])
+        at += b - a
+    return out
+
+
+def frame_job(job, t):
+    """A tiny job around one moment, and where that moment is in it. Half a second of run-up lets the animations settle."""
+    job = copy.deepcopy(job)
+    job.pop("card", None)
+    segs = job["segs"]
+    t = min(max(t, 0), sum(b - a for a, b in segs) - 0.05)
+    first = max(t - 0.5, 0)
+    cut = slice_segs(segs, first, t + 0.1)
+    if job.get("big"):
+        job["big"] = stream_style.windows(job)
+    guests = []
+    for g in job.get("guests", []):
+        start = max(g["start"], cut[0][0])
+        if start < min(g["end"], cut[-1][1]):
+            guests.append({**g, "start": start, "at": g["at"] + pov_style.out_time(segs, start) - pov_style.out_time(segs, g["start"])})
+    job.update(segs=cut, guests=guests, sfx=[])
+    return job, t - first
+
+
+def run(job, path, kind, out):
+    """Render with the same scripts /ytclips uses."""
+    jobfile = f"{path[:-5]}.{kind}.json"
+    write(jobfile, job)
+    script = os.path.join(SKILL, "pov_style.py" if is_pov(job) else "stream_style.py")
+    r = subprocess.run([sys.executable, script, jobfile, out], capture_output=True, text=True, errors="replace")
+    if r.returncode:
+        raise RuntimeError((r.stderr or "The render failed").strip()[-600:])
+
+
+def exact_frame(job, path, t):
+    small, at = frame_job(job, t)
+    with frame_lock, tempfile.TemporaryDirectory() as tmp:
+        run(small, path, "frame", os.path.join(tmp, "f.mp4"))
+        return subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{at:.3f}", "-i", os.path.join(tmp, "f.mp4"), "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "2", "-"],
+                              capture_output=True, check=True).stdout
+
+
+def start_render(job, path):
+    if not render_lock.acquire(blocking=False):
+        raise ValueError("Another clip is still rendering")
+    folder = os.path.join(os.path.dirname(os.path.dirname(path)), "fixed")
+    os.makedirs(folder, exist_ok=True)
+    out = os.path.join(folder, os.path.basename(path)[:-5] + ".mp4")
+    render.clear()
+    render.update(state="running", started=time.time(), out=out)
+
+    def work():
+        try:
+            run(job, path, "render", out)
+            render.update(state="done", took=round(time.time() - render["started"]))
+        except Exception as e:
+            render.update(state="failed", error=str(e))
+        finally:
+            render_lock.release()
+    threading.Thread(target=work, daemon=True).start()
+
+
+# ---- web ----------------------------------------------------------------------------------------------------------------
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def reply(self, data, code=200, kind="application/json", **headers):
+        if not isinstance(data, bytes):
+            data = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in headers.items():
+            self.send_header(k.replace("_", "-"), v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def file(self, path):
+        """Send a file; video players ask for it in pieces."""
+        size, m = os.path.getsize(path), re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+        a = int(m[1]) if m else 0
+        b = min(int(m[2]) if m and m[2] else size - 1, size - 1)
+        if m and a > b:
+            return self.reply(b"", 416, "text/plain", Content_Range=f"bytes */{size}")
+        self.send_response(206 if m else 200)
+        self.send_header("Content-Type", mimetypes.guess_type(path)[0] or "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(b - a + 1))
+        if m:
+            self.send_header("Content-Range", f"bytes {a}-{b}/{size}")
+        self.end_headers()
+        with open(path, "rb") as f:
+            f.seek(a)
+            left = b - a + 1
+            while left > 0 and (chunk := f.read(min(left, 1 << 18))):
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def handle_one(self, post):
+        # other websites open in the browser must not be able to use this server
+        me = f"127.0.0.1:{self.server.server_address[1]}"
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) if post else b""
+        if self.headers.get("Host") != me or self.headers.get("Origin", f"http://{me}") != f"http://{me}" \
+                or (post and self.headers.get("Content-Type") != "application/json"):
+            return self.reply({"error": "Refused"}, 403)
+        url = urlsplit(self.path)
+        q = {k: v[0] for k, v in parse_qs(url.query).items()}
+        try:
+            if post:
+                q = json.loads(body)
+            self.route(url.path, q, post)
+        except (ValueError, KeyError, TypeError, IndexError, AssertionError, RuntimeError, subprocess.CalledProcessError) as e:
+            self.reply({"error": str(e) or type(e).__name__}, 400)
+        except (ConnectionError, TimeoutError):
+            self.close_connection = True   # the player stopped reading: normal when seeking
+
+    def do_GET(self):
+        self.handle_one(False)
+
+    def do_POST(self):
+        self.handle_one(True)
+
+    def route(self, at, q, post):
+        if not post:
+            if at == "/":
+                return self.file(os.path.join(HERE, "index.html"))
+            if at == "/api/clips":
+                return self.reply(clips())
+            if at == "/api/setup":
+                return self.reply({"styles": STYLES, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()}})
+            if at == "/api/render":
+                return self.reply(render)
+            if at.startswith("/sfx/") and at[5:] in pov_style.SFX:
+                return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
+            if at.startswith("/font/") and at[6:] in os.listdir(stream_style.FONTS):
+                return self.file(os.path.join(stream_style.FONTS, at[6:]))
+        path = find(q.get("clip"))
+        if not path:
+            return self.reply({"error": "Not found"}, 404)
+        if not post and at == "/api/open":
+            job = load(path, "fresh" in q)
+            return self.reply(view(job, path))
+        if not post and at == "/media":
+            video = os.path.join(os.path.dirname(path), q.get("file", ""))
+            return self.file(video) if q.get("file") in files(read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)
+        if post and at in ("/api/save", "/api/frame", "/api/render"):
+            job = fit_pov(q["job"])
+            check(job, read(path))
+            if at == "/api/frame":
+                return self.reply(exact_frame(job, path, float(q["t"])), kind="image/jpeg")
+            seen = view(job, path)
+            write(path[:-5] + ".fix.json", job)
+            if at == "/api/render":
+                start_render(job, path)
+                return self.reply(render)
+            return self.reply(seen)
+        if post and at == "/api/folder" and render.get("out") and os.path.isfile(render["out"]):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(render["out"])])
+            return self.reply({})
+        self.reply({"error": "Not found"}, 404)
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False   # on Windows, True would let a second copy take the same port
+    daemon_threads = True
+
+
+def make(port):
+    return Server(("127.0.0.1", port), Handler)
+
+
+if __name__ == "__main__":
+    url = "http://127.0.0.1:8765"
+    try:
+        srv = make(8765)
+    except OSError:   # already running: just show it
+        webbrowser.open(url)
+        sys.exit()
+    if "--quiet" not in sys.argv:
+        webbrowser.open(url)
+    print("Clip Fixer is running at", url, "- close this window to stop it.")
+    srv.serve_forever()

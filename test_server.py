@@ -1,0 +1,137 @@
+import copy, http.client, json, os, tempfile, threading, unittest
+
+import server
+
+
+def job(**more):
+    return {"look": "seam", "src": "a.mp4", "cam": [0, 0, 400, 300], "pov": ["POV: X", "Y"], "title": "AstaBush", "segs": [[10, 20], [30, 40]],
+            "caps": [{"lines": [["w", "OH NO", [11, 11.5]]], "end": 13}], "sfx": [[12, "boom"]], **more}
+
+
+class Rules(unittest.TestCase):
+    def bad(self, **more):
+        with self.assertRaises(ValueError):
+            server.check(job(**more), job())
+
+    def test_good_job_passes(self):
+        server.check(job(), job())
+
+    def test_white_bar_and_creator_name_are_required(self):
+        self.bad(pov=["", ""])
+        self.bad(title=" ")
+
+    def test_word_count_must_match_times(self):
+        self.bad(caps=[{"lines": [["w", "OH NO NO", [11, 11.5]]], "end": 13}])
+
+    def test_unknown_sound_style_and_bad_numbers(self):
+        self.bad(sfx=[[12, "nope"]])
+        self.bad(look="nope")
+        self.bad(sfx=[[float("nan"), "boom"]])
+        self.bad(segs=[[20, 10]])
+        self.bad(segs=[])
+
+    def test_text_cannot_carry_subtitle_commands(self):
+        self.bad(title="{\\fs900}x")
+        self.bad(caps=[{"lines": [["w", "OH\nNO", [11, 11.5]]], "end": 13}])
+
+    def test_file_paths_cannot_be_changed(self):
+        self.bad(src="C:/Windows/win.ini")
+        self.bad(guests=[{"src": "b.mp4", "at": 0, "start": 11, "end": 12, "cam": [0, 0, 10, 10]}])
+
+    def test_stream_style_needs_a_camera(self):
+        j = job(); del j["cam"]
+        with self.assertRaises(ValueError):
+            server.check(j, job())
+
+    def test_warnings(self):
+        self.assertEqual(server.warnings(job(), ""), [])
+        self.assertTrue(any("sound" in w for w in server.warnings(job(sfx=[[12, "boom"]] * 4), "")))
+        self.assertTrue(any("#ad" in w for w in server.warnings(job(), "Every post needs #ad on screen")))
+        self.assertEqual(server.warnings(job(ad=True), "Every post needs #ad on screen"), [])
+        self.assertEqual(server.warnings(job(), "Brief says nothing about length, music, swearing or #ad."), [])
+        self.assertTrue(any("caption" in w for w in server.warnings(job(), "BANNED: AI edits, captions")))
+
+
+class Frames(unittest.TestCase):
+    def test_slice_crosses_a_cut(self):
+        self.assertEqual(server.slice_segs([[10, 20], [30, 40]], 9.5, 10.5), [[19.5, 20], [30, 30.5]])
+
+    def test_guest_video_keeps_its_place(self):
+        g = {"src": "b.mp4", "at": 5, "start": 12, "end": 18, "cam": [0, 0, 9, 9]}
+        j, t = server.frame_job(job(guests=[g]), 4)
+        self.assertEqual((j["segs"], round(t, 3)), ([[13.5, 14.1]], 0.5))
+        self.assertEqual((j["guests"][0]["start"], j["guests"][0]["at"]), (13.5, 6.5))
+        self.assertEqual(server.frame_job(job(guests=[g]), 9)[0]["guests"], [])
+
+    def test_long_line_is_split_for_the_pov_style(self):
+        j = job(look="pov", caps=[{"lines": [["w", "did you really just quit the game", [11, 12, 13, 14, 15, 16, 17]]], "end": 18}])
+        lines = server.fit_pov(j)["caps"][0]["lines"]
+        self.assertTrue(all(len(l[1]) <= 19 and len(l[1].split()) == len(l[2]) for l in lines))
+        self.assertEqual([t for l in lines for t in l[2]], [11, 12, 13, 14, 15, 16, 17])
+
+
+class Http(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        work = os.path.join(self.tmp.name, "camp", "work")
+        os.makedirs(work)
+        self.path = os.path.join(work, "one.json")
+        with open(self.path, "w") as f:
+            json.dump(job(), f)
+        with open(os.path.join(work, "a.mp4"), "wb") as f:
+            f.write(bytes(range(100)))
+        with open(os.path.join(work, "secret.txt"), "w") as f:
+            f.write("secret")
+        server.ROOT = self.tmp.name
+        self.srv = server.make(0)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
+
+    def ask(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.port)
+        h = {"Content-Type": "application/json", **{k.replace("_", "-"): v for k, v in headers.items()}}
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r, data
+
+    def test_open_and_save_leave_the_original_alone(self):
+        with open(self.path) as f:
+            before = f.read()
+        r, d = self.ask("GET", "/api/open?clip=camp/work/one.json")
+        self.assertEqual(r.status, 200)
+        got = json.loads(d)
+        got["job"]["title"] = "xChocoBars"
+        r, d = self.ask("POST", "/api/save", {"clip": "camp/work/one.json", "job": got["job"]})
+        self.assertEqual(r.status, 200, d)
+        self.assertIn("xChocoBars", json.loads(d)["ass"])
+        with open(self.path) as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(json.loads(self.ask("GET", "/api/open?clip=camp/work/one.json")[1])["job"]["title"], "xChocoBars")
+        self.assertEqual(json.loads(self.ask("GET", "/api/open?clip=camp/work/one.json&fresh=1")[1])["job"]["title"], "AstaBush")
+        self.assertEqual(len(json.loads(self.ask("GET", "/api/clips")[1])), 1)
+
+    def test_other_websites_are_refused(self):
+        self.assertEqual(self.ask("GET", "/api/clips", Host="evil.com")[0].status, 403)
+        self.assertEqual(self.ask("POST", "/api/save", {}, Origin="https://evil.com")[0].status, 403)
+        self.assertEqual(self.ask("POST", "/api/save", {}, Content_Type="text/plain")[0].status, 403)
+
+    def test_only_the_clips_own_videos_are_served(self):
+        r, d = self.ask("GET", "/media?clip=camp/work/one.json&file=a.mp4", Range="bytes=10-19")
+        self.assertEqual((r.status, d, r.headers["Content-Range"]), (206, bytes(range(10, 20)), "bytes 10-19/100"))
+        self.assertEqual(self.ask("GET", "/media?clip=camp/work/one.json&file=a.mp4", Range="bytes=500-")[0].status, 416)
+        self.assertEqual(self.ask("GET", "/media?clip=camp/work/one.json&file=secret.txt")[0].status, 404)
+        self.assertEqual(self.ask("GET", "/api/open?clip=../../x.json")[0].status, 404)
+
+    def test_bad_edit_is_refused_with_a_reason(self):
+        r, d = self.ask("POST", "/api/save", {"clip": "camp/work/one.json", "job": job(title="")})
+        self.assertEqual(r.status, 400)
+        self.assertIn("name", json.loads(d)["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

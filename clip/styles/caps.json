@@ -1,0 +1,10 @@
+{
+ "label": "Caps (Jynxzi clips)",
+ "font": "Bebas Neue",
+ "size": 128,
+ "hook_size": 118,
+ "upper": true,
+ "limit": 22,
+ "line_h": 116,
+ "rules": "Something on the game screen is the joke (a price, a number). Tall capitals."
+}

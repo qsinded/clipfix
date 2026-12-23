@@ -1,1 +1,12 @@
-# clipfix
+# Clip Fixer
+
+Fix vertical clips by hand on a timeline: captions, sounds, big-camera moments and the white bar. It runs on your own PC, and only your PC can open it.
+
+Run `python server.py`, then open http://127.0.0.1:8765.
+
+- `server.py`, `index.html`: the app
+- `clip/`: the renderers, fonts and templates. The app reads them from `~/.claude/skills/clip`, so on a new PC copy this folder there.
+- `test_*.py`: tests (`test_styles.py` compares against clips on the author's PC, so its first test only works there)
+- `sync.sh`: copies the renderers and templates back into this repo and pushes
+
+You also need Python 3.13 or newer, ffmpeg and yt-dlp. Clips are read from `ROOT` in `server.py`, and sound effects from `SFX_DIR` in `clip/pov_style.py`. Neither is in this repo.
