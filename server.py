@@ -366,9 +366,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({})
         if at == "/api/moments":
             if post and "scan" in q:
-                moments.make(q["scan"], q["n"], q["look"])
+                moments.make(q["scan"], q["n"], q["look"], q.get("creator"))
             elif post:
-                moments.find(q["link"], q["campaign"], q["creator"], q.get("part", ""))
+                moments.find(q["link"], q["campaign"], q.get("creator"), q.get("part", ""))
             return self.reply(moments.get(q["scan"]) if not post and "scan" in q else
                               {"now": moments.doing, "scans": moments.scans(), "campaigns": [c for c in sorted(os.listdir(ROOT)) if os.path.isdir(os.path.join(ROOT, c, "work"))]})
         if at == "/api/rules":

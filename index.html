@@ -123,7 +123,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <label>Link, or a video on this PC<input id="molink" autofocus required></label>
     <label>Only this part<input id="mopart" placeholder="6:00-2:16:00" title="Optional: the time range the campaign allows"></label>
     <label>Campaign folder<input id="mocamp" list="mocamps" required></label><datalist id="mocamps"></datalist>
-    <label>Name on white bar<input id="mowho" maxlength="60" required></label>
+    <label>Name on white bar<input id="mowho" maxlength="60" placeholder="Claude fills this in"></label>
     <button class="main" id="mogo">Find</button>
   </form>
   <p><button type="button" id="morules">Campaign rules</button></p>
@@ -645,6 +645,7 @@ async function scansList(pick) {
 $('moscans').onchange = () => $('moscans').value && showScan($('moscans').value).catch(e => mosay(e.message, true))
 async function showScan(name) {
   const s = await api('/api/moments?scan=' + encodeURIComponent(name)); scan = name
+  $('mowho').value = named = s.creator   // can still be changed before making a clip
   $('mofound').hidden = false; $('motitle').textContent = `${s.title} (${clock(s.length)})`
   $('mokey').textContent = 'Blue: how loud it is.' + (s.heat.length ? ' Purple line: most replayed.' : '') + ' Yellow: the moments below.'
   const g = $('mograph').getContext('2d'), W = 1800, H = 220
@@ -657,7 +658,7 @@ async function showScan(name) {
     const el = (tag, txt) => Object.assign(document.createElement(tag), {textContent: txt}), row = el('div', ''), mid = el('div', ''), go = el('button', 'Make this clip'), see = el(/^https?:/.test(s.link) ? 'a' : 'span', '')
     row.className = 'mo'; mid.append(el('p', m.title), el('p', m.why)); go.disabled = finding
     if (see.tagName == 'A') { const u = new URL(s.link); const t = Math.floor(m.start); u.searchParams.set('t', `${Math.floor(t / 3600)}h${Math.floor(t / 60) % 60}m${t % 60}s`); Object.assign(see, {href: u, target: '_blank', rel: 'noreferrer', textContent: 'Watch'}) }
-    go.onclick = () => ask({scan: name, n: i, look: $('look').value || 'seam'})
+    go.onclick = () => ask({scan: name, n: i, look: $('look').value || 'seam', creator: $('mowho').value})
     row.append(el('b', i + 1), el('span', `${clock(m.start)} to ${clock(m.end)}`), mid, see, go)
     return row
   }))
@@ -676,7 +677,9 @@ const fillPart = () => filling = (async () => {
     : !d.parts.length ? 'The rules give no time range for this video. Check that you may clip it.'
     : own && $('mopart').value.replace(/\s/g, '').toLowerCase() != d.parts[0] ? `The rules allow ${d.parts[0]}, but you typed another part.` : `The rules allow ${d.parts[0]} of this video.`)
 })().catch(e => mosay(e.message, true))
-$('molink').onchange = $('mocamp').onchange = fillPart
+let named = ''   // the name of the search on screen: not for the next link
+$('mocamp').onchange = fillPart
+$('molink').onchange = () => { if ($('mowho').value == named) $('mowho').value = ''; fillPart() }
 $('moform').onsubmit = async e => { e.preventDefault(); await filling; ask({link: $('molink').value, campaign: $('mocamp').value, part: $('mopart').value, creator: $('mowho').value}) }
 async function rulesFor(campaign) {
   if (unsaved) mosay('You have rules here that are not saved yet.')

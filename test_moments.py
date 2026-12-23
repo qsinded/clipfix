@@ -94,13 +94,25 @@ class Files(unittest.TestCase):
         self.assertEqual(moments.scans()[0]["title"], "T")
 
     def test_bad_requests_are_refused(self):
-        for a in (("nope", "c", "x"), ("https://youtu.be/x", "../..", "x"), ("https://youtu.be/x", "c", " ")):
+        for a in (("nope", "c", "x"), ("https://youtu.be/x", "../..", "x")):
             with self.assertRaises(ValueError):
                 moments.find(*a)
         for name in ("../x", "a/b/c", "", None):
             with self.assertRaises(ValueError):
                 moments.get(name)
         self.assertEqual(moments.doing["state"], "idle")
+
+    def test_the_name_is_filled_in_unless_given(self):
+        for given, claude, want in (("Asta", "Fuslie", "Asta"), ("", " Fuslie {&}  Squeex ", "Fuslie & Squeex"), ("", "", "chan"), ("", "\\", "chan")):
+            with mock.patch.object(moments, "fetch", return_value=("T", "chan", 100, "a", [(1, 2, "hi")], [])), mock.patch.object(moments.clip_tools, "loudness", return_value=[-20] * 100), \
+                    mock.patch.object(moments, "ask_claude", return_value={"creator": claude, "moments": [found(10, 30)]}) as ask:
+                s = moments.scan("https://x.y/z", "Camp One", given)
+            self.assertEqual(s["creator"], want)
+            self.assertIn("Channel: chan", ask.call_args[0][0])
+        with mock.patch.object(moments, "get", side_effect=lambda n: dict(s)), mock.patch.object(moments, "draft", return_value="c") as draft:
+            for typed, want in (("New Name", "New Name"), (None, "chan")):
+                moments.make("a/b", 0, "seam", typed).join()
+                self.assertEqual(draft.call_args[0][0]["creator"], want)
 
     def test_a_failure_is_shown(self):
         with mock.patch.object(moments, "scan", side_effect=RuntimeError("no sound")):
