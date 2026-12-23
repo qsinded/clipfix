@@ -1,0 +1,96 @@
+import json, os, tempfile, unittest
+from unittest import mock
+
+import server, moments   # server first: it puts the renderers on the path
+
+
+def found(a, b, score=5):
+    return {"start": a, "end": b, "title": "t", "why": "w", "score": score}
+
+
+def drafted(**more):
+    return {"start": 4, "end": 30, "bar": ["HE LOST IT ALL", "IN ONE TRADE"], "cam": [1500, 700, 380, 250], "face_fills_camera": False, "game_x": 0.4, "game_y": 0, "captions": ["oh no", "my {game}"], **more}
+
+
+class Pure(unittest.TestCase):
+    def test_picks_are_held_to_the_video_best_first(self):
+        got = moments.clean([found(-5, 20, 6), found(10, 40, 9), found(50, 52), found(90, 130, 7), found(100, 300)], 120)
+        self.assertEqual([(m["start"], m["end"]) for m in got], [(10, 40), (90, 120)])
+
+    def test_windows_that_touch_become_one(self):
+        self.assertEqual(moments.merge([[50, 90], [0, 40], [30, 60], [200, 210]]), [[0, 90], [200, 210]])
+
+    def test_curve_is_small_and_between_0_and_1(self):
+        c = moments.curve([-90, -30, -20] * 2000)
+        self.assertEqual((len(c), max(c) <= 1, min(c) >= 0), (600, True, True))
+        self.assertEqual(len(moments.curve([-20] * 30)), 30)
+
+    def test_words_go_back_to_their_own_time(self):
+        with mock.patch.object(moments, "tool"), mock.patch.object(moments.clip_tools, "load_words", return_value=[(1, 2, "a"), (12, 13, "b")]):
+            self.assertEqual(moments.listen("x", [[100, 110], [500, 520]], "."), [(101, 102, "a"), (502, 503, "b")])
+
+    def test_a_wild_layout_is_pulled_into_the_picture(self):
+        j = moments.to_job(drafted(cam=[1900, -50, 900, 5000], start=-3, end=999, game_x=7), "a.mp4", "Asta", "seam", (1920, 1080), 36, "w.json")
+        self.assertEqual((j["cam"], j["segs"], j["game_x"]), ([1020, 0, 900, 1080], [[0, 36]], 1))
+        self.assertEqual(j["caps"][1]["lines"], [["w", "my game"]])
+        self.assertNotIn("src_h", j)
+        self.assertEqual(moments.to_job(drafted(), "a.mp4", "A", "seam", (1280, 720), 36, "w")["src_h"], 720)
+
+    def test_drafts_use_the_approved_sizes(self):
+        size = lambda look, **d: (lambda j: (j.get("bar"), j.get("cam_h")))(moments.to_job(drafted(**d), "a.mp4", "A", look, (1920, 1080), 36, "w"))
+        self.assertEqual(size("seam"), (240, [620, 800]))
+        self.assertEqual(size("seam", face_fills_camera=True), (240, [680, 800]))
+        self.assertEqual(size("iboclips"), (240, None))   # this template has camera sizes of its own
+        self.assertEqual(size("pov"), (None, None))
+
+    def test_house_rules_come_from_the_sheet_and_may_be_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sheet = os.path.join(tmp, "s.md")
+            with open(sheet, "w") as f:
+                f.write("# x\n\n## 1. The rules\none\n\n## 2. Numbers\ntwo\n\n## 3. Before\nthree\n")
+            with mock.patch.object(server, "SHEET", sheet):
+                self.assertEqual(server.house_rules(1, 3), "1. The rules\none\n\n3. Before\nthree")
+            with mock.patch.object(server, "SHEET", sheet + "x"):
+                self.assertEqual(server.house_rules(1), "")
+
+    def test_a_vertical_video_uses_the_pov_template(self):
+        j = moments.to_job(drafted(cam=[0, 0, 0, 0], captions=["this is a very long phrase for one line"]), "a.mp4", "A", "seam", (1080, 1920), 36, "w")
+        self.assertEqual((j["look"], "cam" in j), ("pov", False))
+        self.assertTrue(all(len(l[1]) <= 19 and l[1].isupper() for l in j["caps"][0]["lines"]))
+
+
+class Files(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = mock.patch.object(server, "ROOT", self.tmp.name)
+        p.start(); self.addCleanup(p.stop)
+        os.makedirs(os.path.join(self.tmp.name, "Camp One", "work"))
+        moments.doing.clear(); moments.doing["state"] = "idle"
+
+    def test_a_search_is_kept_in_its_campaign(self):
+        s = {"title": "T", "moments": [found(1, 20)], "campaign": "Camp One"}
+        with mock.patch.object(moments, "scan", return_value=s) as scan:
+            moments.find("https://youtu.be/x", "camp one", " Asta  Bush ").join()
+            self.assertEqual(scan.call_args[0], ("https://youtu.be/x", "Camp One", "Asta Bush"))
+        self.assertEqual(moments.doing["state"], "done", moments.doing)
+        self.assertEqual(moments.get(moments.doing["scan"]), s)
+        self.assertEqual(moments.scans()[0]["title"], "T")
+
+    def test_bad_requests_are_refused(self):
+        for a in (("nope", "c", "x"), ("https://youtu.be/x", "../..", "x"), ("https://youtu.be/x", "c", " ")):
+            with self.assertRaises(ValueError):
+                moments.find(*a)
+        for name in ("../x", "a/b/c", "", None):
+            with self.assertRaises(ValueError):
+                moments.get(name)
+        self.assertEqual(moments.doing["state"], "idle")
+
+    def test_a_failure_is_shown(self):
+        with mock.patch.object(moments, "scan", side_effect=RuntimeError("no sound")):
+            moments.find("https://youtu.be/x", "new camp", "A").join()
+        self.assertEqual((moments.doing["state"], moments.doing["error"], moments.scans()), ("failed", "no sound", []))
+
+
+if __name__ == "__main__":
+    unittest.main()

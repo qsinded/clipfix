@@ -6,6 +6,7 @@ Run `python server.py`, then open http://127.0.0.1:8765.
 
 - `server.py`, `index.html`: the app
 - `live.py`: Claude edits the clip while you watch (needs Claude Code on the PC). It only gets three tools from the app: look, result, edit
+- `moments.py`: finds the hyped parts of a long video from its link (loudness, "most replayed", transcript) and drafts a clip from the one you pick
 - `template.py`: makes a template from a video link (needs Claude Code on the PC)
 - `clip/`: the renderers, fonts and templates. The app reads them from `~/.claude/skills/clip`, so on a new PC copy this folder there.
 - `test_*.py`: tests (`test_styles.py` compares against clips on the author's PC, so its first test only works there)
@@ -13,4 +14,4 @@ Run `python server.py`, then open http://127.0.0.1:8765.
 
 To add a caption font, drop its `.ttf` in `~/.claude/skills/clip/fonts` and restart the app. The fonts here are free to use (`OFL.txt`, `APACHE.txt`).
 
-You also need Python 3.13 or newer, ffmpeg and yt-dlp. Clips are read from `ROOT` in `server.py`, and sound effects from `SFX_DIR` in `clip/pov_style.py`. Neither is in this repo.
+You also need Python 3.13 or newer, ffmpeg, yt-dlp and whisper-ctranslate2. Clips are read from `ROOT` in `server.py`, and sound effects from `SFX_DIR` in `clip/pov_style.py`. Neither is in this repo.

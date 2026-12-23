@@ -7,12 +7,13 @@ from urllib.parse import parse_qs, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 sys.path.insert(0, SKILL)
-import font_info, live, pov_style, stream_style, template
+import font_info, live, moments, pov_style, stream_style, template
 
 ROOT = "C:/Users/pcx/Videos/clips"
+SHEET = "C:/vault/claude/clip reference sheet.md"   # the user's own rules, from every comment they made on a clip
 OURS = (".fix.json", ".render.json", ".frame.json")
 STYLES = pov_style.load_styles()
-live.app = sys.modules[__name__]
+live.app = moments.app = sys.modules[__name__]
 frame_lock, render_lock = threading.Lock(), threading.Lock()
 render = {"state": "idle"}
 
@@ -155,6 +156,16 @@ def fit_pov(job):
                     k += n
             c["lines"] = lines
     return job
+
+
+def house_rules(*sections):
+    """Sections of the reference sheet by number, read fresh each time so a new comment counts at once. Empty if there is no sheet."""
+    try:
+        with open(SHEET, encoding="utf8") as f:
+            parts = f.read().split("\n## ")
+    except OSError:
+        return ""
+    return "\n\n".join(p.strip() for p in parts if p.split(".")[0] in map(str, sections))
 
 
 def rules_of(path):
@@ -348,6 +359,13 @@ class Handler(BaseHTTPRequestHandler):
         if post and at == "/api/stop":
             live.stop()
             return self.reply({})
+        if at == "/api/moments":
+            if post and "scan" in q:
+                moments.make(q["scan"], q["n"], q["look"])
+            elif post:
+                moments.find(q["link"], q["campaign"], q["creator"])
+            return self.reply(moments.get(q["scan"]) if not post and "scan" in q else
+                              {"now": moments.doing, "scans": moments.scans(), "campaigns": [c for c in sorted(os.listdir(ROOT)) if os.path.isdir(os.path.join(ROOT, c, "work"))]})
         if post and at == "/api/template":
             template.start(q["name"], q["link"], STYLES)
             return self.reply(template.making)

@@ -37,6 +37,13 @@ class Style(unittest.TestCase):
 
 
 class Ask(unittest.TestCase):
+    def test_claude_is_told_the_names_of_the_pictures(self):
+        done = mock.Mock(stdout='{"structured_output": {"x": 1}}')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(template, "tool", return_value=done) as tool, mock.patch.object(template.shutil, "which", return_value="claude"):
+            open(os.path.join(tmp, "frame-05.0s.jpg"), "w").close()
+            self.assertEqual(template.ask_claude("Look.", {}, tmp, "no"), {"x": 1})
+            self.assertIn("frame-05.0s.jpg", tool.call_args[1]["input"])
+
     def test_names(self):
         self.assertEqual(template.key_of("  My Cool_Style! "), "my-cool-style")
         for bad in ("", "!!!", "friends", "Friends"):

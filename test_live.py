@@ -57,6 +57,12 @@ class Edits(unittest.TestCase):
         self.assertEqual(len(self.job["caps"]), 1)            # half of it is still there
         self.bad("shorter than 5", "trim", start=0, end=12)
 
+    def test_framing_stays_inside_the_picture(self):
+        self.do("framing", cam=[4, 395, 412, 350], game_x=0.6)
+        self.assertEqual((self.job["cam"], self.job["game_x"]), ([4, 395, 412, 350], 0.6))
+        self.bad("inside the 1920x1080", "framing", cam=[1800, 0, 400, 300])
+        self.bad("Give cam", "framing")
+
     def test_limits(self):
         self.bad("between 0 and 20", "sound", start=25, name="pop")
         self.bad("Sounds:", "sound", start=1, name="nope")

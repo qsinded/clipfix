@@ -89,6 +89,21 @@ def tool(*cmd, why, **more):
     return r
 
 
+def ask_claude(prompt, schema, folder, why, tools="Read"):
+    """One question to the Claude Code on this PC. It can only read the files in `folder`: no commands, no web, nothing else."""
+    claude = shutil.which("claude")
+    if not claude:
+        raise RuntimeError("Claude Code was not found on this PC")
+    if tools:   # it cannot list a folder, so without the names it would never see the pictures
+        prompt += "\n\nThe files to open with Read, all of them, before you answer:\n" + "\n".join(sorted(os.listdir(folder)))
+    r = tool(claude, "-p", "--restricted", "--strict-mcp-config", "--tools", tools, "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(schema),
+             why=why, cwd=folder, timeout=600, input=prompt)
+    answer = json.loads(r.stdout)
+    if not answer.get("structured_output"):
+        raise RuntimeError("Claude gave no usable answer: " + str(answer.get("result"))[:300])
+    return answer["structured_output"]
+
+
 def study(label, link, key):
     """Look at the video and return the finished style. Its frames are kept in styles/<key>/ for whoever edits in this style."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -117,17 +132,9 @@ def study(label, link, key):
         cuts = re.findall(r"scd\.time: ([\d.]+)", found)
 
         making.update(step="Claude is studying the style (1 to 4 minutes)")
-        claude = shutil.which("claude")
-        if not claude:
-            raise RuntimeError("Claude Code was not found on this PC")
-        # it can only read this folder: no commands, no web, no other files
-        r = tool(claude, "-p", "--restricted", "--strict-mcp-config", "--tools", "Read", "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
-                 why="Claude could not study the video", cwd=look, timeout=600,
-                 input=PROMPT.format(length=length, cuts=", ".join(cuts) or "none", sounds=", ".join(pov_style.SFX), fonts="; ".join(f"{k} ({v})" for k, v in FEEL.items())))
-        answer = json.loads(r.stdout)
-        if not answer.get("structured_output"):
-            raise RuntimeError("Claude gave no usable answer: " + str(answer.get("result"))[:300])
-        style = to_style(label, link if link.startswith("http") else os.path.basename(link), answer["structured_output"], length, len(cuts))
+        answer = ask_claude(PROMPT.format(length=length, cuts=", ".join(cuts) or "none", sounds=", ".join(pov_style.SFX), fonts="; ".join(f"{k} ({v})" for k, v in FEEL.items())),
+                            SCHEMA, look, "Claude could not study the video")
+        style = to_style(label, link if link.startswith("http") else os.path.basename(link), answer, length, len(cuts))
         shutil.copytree(look, os.path.join(STYLES, key), dirs_exist_ok=True)
         return style
 

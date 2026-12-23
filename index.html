@@ -50,21 +50,29 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 #log .ask{background:#2c3a52;margin-left:24px}#log .end{color:var(--dim);font-size:13px;padding:0 8px}
 #log .did{background:#222630;border:0;border-left:3px solid var(--go);text-align:left;border-radius:0 6px 6px 0}#log .did span{display:block;color:var(--dim);font-size:13px}
 #chat textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:none}
-#msg{min-height:1.4em;color:var(--dim)}
+#msg{min-height:2.8em;color:var(--dim);text-align:center}
+#modlg{width:min(980px,94vw);max-height:92vh}
+#moform{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}#moform label{margin:0}
+#mobar{display:flex;gap:10px;align-items:center;margin-bottom:12px}#mobar h2{margin:0;flex:1}
+#mograph{width:100%;height:110px;display:block;margin:12px 0 4px;background:#17191e;border-radius:4px}
+.mo{display:grid;grid-template-columns:32px 118px 1fr auto auto;gap:10px;align-items:center;padding:8px 6px;border-top:1px solid var(--line)}
+.mo b{color:var(--go)}.mo span{color:var(--dim);font-variant-numeric:tabular-nums}.mo p{margin:0}.mo p+p{color:var(--dim);font-size:13px}.mo a{color:var(--go)}
 </style>
 <header>
   <b>Clip Fixer</b>
   <select id="clip" aria-label="Clip"></select>
-  <label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="newtpl" title="Copy the editing style of a video you like">New template</button>
+  <label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="moments" title="Paste a stream or video link and find the hyped parts to clip">Find moments</button>
+  <button id="newtpl" title="Copy the editing style of a video you like">New template</button>
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
   <button id="fresh" title="Go back to the clip as Claude made it. You can undo this.">Start over</button>
-  <span id="msg" class="push" role="status"></span>
+  <span class="push"></span>
   <button id="folder" hidden>Show file</button>
   <button id="render" class="main">Render</button>
 </header>
 <section id="stage">
   <div id="screen"><canvas id="cv" width="1080" height="1920"></canvas><img id="exact" alt="Exact frame" hidden></div>
   <div><button id="play">Play</button> <button id="frame" title="Render this one moment exactly as the finished clip will look">Show exact frame</button></div>
+  <div id="msg" role="status"></div>
 </section>
 <section id="side">
   <div id="warn"></div>
@@ -94,6 +102,17 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   </div>
   <div id="tl"></div>
 </footer>
+<dialog id="modlg">
+  <div id="mobar"><h2>Find moments in a stream or video</h2><select id="moscans" aria-label="Earlier searches"></select><button type="button" id="moclose">Close</button></div>
+  <form id="moform">
+    <label>Link, or the path of a video on this PC<input id="molink" required></label>
+    <label>Campaign folder<input id="mocamp" list="mocamps" required></label><datalist id="mocamps"></datalist>
+    <label>Creator name (white bar)<input id="mowho" maxlength="60" required></label>
+    <button class="main" id="mogo">Find</button>
+  </form>
+  <p id="mosay" role="status">Only use videos the campaign allows you to clip.</p>
+  <div id="mofound" hidden><p id="motitle"></p><canvas id="mograph" width="1800" height="220"></canvas><p class="t" id="mokey"></p><div id="molist"></div></div>
+</dialog>
 <dialog id="tpldlg"><form method="dialog" id="tplform">
   <h2>New template from a link</h2>
   <p>Paste a TikTok, YouTube Short or Reel. Claude copies how it is edited, not its footage or words.</p>
@@ -124,7 +143,7 @@ async function api(path, body) {
   if (!r.ok) throw Error(d.error)
   return d
 }
-const say = (t, bad) => { $('msg').textContent = t; $('msg').className = 'push' + (bad ? ' err' : '') }
+const say = (t, bad) => { $('msg').textContent = t; $('msg').className = bad ? 'err' : '' }
 
 // ---- editing: every change goes through edit(), so everything can be undone and is saved at once
 const busy = () => { if (live) { draw(); say('Claude is editing. Press Stop first.', true) } return live }
@@ -520,6 +539,61 @@ async function watchTemplate() {
   $('newtpl').textContent = 'New template'; $('newtpl').disabled = false
 }
 
+// ---- finding moments
+const clock = t => { t = Math.floor(t); const h = Math.floor(t / 3600); return (h ? h + ':' : '') + String(Math.floor(t / 60) % 60).padStart(h ? 2 : 1, '0') + ':' + String(t % 60).padStart(2, '0') }
+const mosay = (t, bad) => { $('mosay').textContent = t; $('mosay').className = bad ? 'err' : '' }
+let scan = null, finding = false
+$('moments').onclick = async () => { pause(); $('modlg').showModal(); try { await scansList() } catch (e) { mosay(e.message, true) } }
+$('moclose').onclick = () => $('modlg').close()
+async function scansList(pick) {
+  const d = await api('/api/moments')
+  $('moscans').replaceChildren(new Option(d.scans.length ? 'Earlier searches' : 'No earlier searches', ''), ...d.scans.map(s => new Option(s.title.slice(0, 50), s.scan)))
+  $('mocamps').replaceChildren(...d.campaigns.map(c => new Option(c)))
+  if (pick) { $('moscans').value = pick; await showScan(pick) }
+  return d
+}
+$('moscans').onchange = () => $('moscans').value && showScan($('moscans').value).catch(e => mosay(e.message, true))
+async function showScan(name) {
+  const s = await api('/api/moments?scan=' + encodeURIComponent(name)); scan = name
+  $('mofound').hidden = false; $('motitle').textContent = `${s.title} (${clock(s.length)})`
+  $('mokey').textContent = 'Blue: how loud it is.' + (s.heat.length ? ' Purple line: most replayed.' : '') + ' Yellow: the moments below.'
+  const g = $('mograph').getContext('2d'), W = 1800, H = 220
+  g.clearRect(0, 0, W, H)
+  g.fillStyle = '#ffd23f55'; s.moments.forEach(m => g.fillRect(m.start / s.length * W, 0, Math.max((m.end - m.start) / s.length * W, 5), H))
+  g.fillStyle = '#3f7fd9'; s.loud.forEach((v, i) => g.fillRect(i / s.loud.length * W, H - v * 170, W / s.loud.length, v * 170))
+  g.strokeStyle = '#c78bf0'; g.lineWidth = 4; g.beginPath(); s.heat.forEach((v, i) => g.lineTo((i + .5) / s.heat.length * W, H - 5 - v * 165)); g.stroke()
+  g.fillStyle = '#ffd23f'; g.font = '600 26px "Segoe UI"'; s.moments.forEach((m, i) => g.fillText(i + 1, m.start / s.length * W, 26))
+  $('molist').replaceChildren(...s.moments.map((m, i) => {
+    const el = (tag, txt) => Object.assign(document.createElement(tag), {textContent: txt}), row = el('div', ''), mid = el('div', ''), go = el('button', 'Make this clip'), see = el(/^https?:/.test(s.link) ? 'a' : 'span', '')
+    row.className = 'mo'; mid.append(el('p', m.title), el('p', m.why)); go.disabled = finding
+    if (see.tagName == 'A') { const u = new URL(s.link); u.searchParams.set('t', Math.floor(m.start) + 's'); Object.assign(see, {href: u, target: '_blank', rel: 'noreferrer', textContent: 'Watch'}) }
+    go.onclick = () => ask({scan: name, n: i, look: $('look').value || 'seam'})
+    row.append(el('b', i + 1), el('span', `${clock(m.start)} to ${clock(m.end)}`), mid, see, go)
+    return row
+  }))
+}
+async function ask(what) { try { await api('/api/moments', what); watchMoments() } catch (e) { mosay(e.message, true) } }
+$('moform').onsubmit = e => { e.preventDefault(); ask({link: $('molink').value, campaign: $('mocamp').value, creator: $('mowho').value}) }
+async function watchMoments() {
+  finding = true
+  const still = on => { $('mogo').disabled = on; document.querySelectorAll('.mo button').forEach(b => b.disabled = on) }
+  let r
+  for (still(true);; await new Promise(ok => setTimeout(ok, 1000))) {
+    try { r = (await api('/api/moments')).now } catch { r = {state: 'failed', error: 'Clip Fixer stopped. Open it again.'} }
+    if (r.state != 'running') break
+    const t = `${r.step}… ${clock(Date.now() / 1000 - r.started)}`
+    mosay(t); $('moments').textContent = t.length > 34 ? 'Working… ' + clock(Date.now() / 1000 - r.started) : t
+  }
+  finding = false; still(false); $('moments').textContent = 'Find moments'
+  if (r.state == 'failed') { mosay(r.error, true); if (!$('modlg').open) say(r.error, true) }
+  if (r.scan) { await scansList(r.scan); mosay('Pick a moment to clip. It uses the template chosen in the app.'); if (!$('modlg').open) $('modlg').showModal() }
+  if (r.clip) {
+    mosay(''); await clipList(r.clip)
+    if (live) return say('Your new clip is ready in the clip list.')
+    $('modlg').close(); await open(r.clip); $('ask').requestSubmit()   // the draft is only a layout: Claude edits it right away, live
+  }
+}
+
 // ---- Claude: the server keeps the log; each edit in it carries the clip as it was right after
 let ear = 0
 async function listen(old = false) {
@@ -572,28 +646,32 @@ addEventListener('keydown', e => {
   else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }
 })
 
-;(async () => {
-  const [list, s] = await Promise.all([api('/api/clips'), api('/api/setup')])
-  setup = s
-  for (const [k, v] of Object.entries(s.styles)) $('look').add(new Option(v.label, k))
-  for (const k of Object.keys(s.sfx)) $('snd').add(new Option(k, k))
-  if (!list.length) return say('No clips found. Make one with /ytclips first.', true)
-  const groups = {}
+async function clipList(want) {
+  const list = await api('/api/clips'), groups = {}
+  $('clip').replaceChildren()
   for (const c of list) {
     if (!groups[c.campaign]) { groups[c.campaign] = Object.assign(document.createElement('optgroup'), {label: c.campaign}); $('clip').append(groups[c.campaign]) }
     groups[c.campaign].append(new Option(`${c.name}: ${c.pov}`, c.clip))
   }
+  if (list.some(c => c.clip == want)) $('clip').value = want
+}
+
+;(async () => {
+  const s = setup = await api('/api/setup')
+  for (const [k, v] of Object.entries(s.styles)) $('look').add(new Option(v.label, k))
+  for (const k of Object.keys(s.sfx)) $('snd').add(new Option(k, k))
+  await clipList(new URLSearchParams(location.search).get('clip'))
   $('font').add(new Option('From template', ''))
   await Promise.all(Object.entries(s.fonts).map(([name, f]) => {
     if (!['Arial', 'Georgia'].includes(name)) $('font').add(Object.assign(new Option(name, name), {style: `font-family:"${name}"`}))
     if (f.file) return new FontFace(name, `url("/font/${encodeURIComponent(f.file)}")`).load().then(x => document.fonts.add(x))
   }))
-  const want = new URLSearchParams(location.search).get('clip')
-  if (list.some(c => c.clip == want)) $('clip').value = want
-  await open($('clip').value)
+  if ($('clip').value) await open($('clip').value)
+  else say('No clips yet. Use Find moments to make one.')
   paint()
   if ((await api('/api/render')).state == 'running') watch()
   if ((await api('/api/template')).state == 'running') watchTemplate()
+  if ((await api('/api/moments')).now.state == 'running') watchMoments()
 })().catch(e => say(e.message, true))
 </script>
 </html>
