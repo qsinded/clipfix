@@ -240,7 +240,7 @@ def to_job(d, src, title, look, size, length, words):
     hold = lambda x, low, high: min(max(x, low), high)
     a = round(hold(d["start"], 0, max(length - 5, 0)), 2)
     b = round(hold(d["end"], min(a + 5, length), length), 2)
-    tall = height > width
+    tall, keyed = height > width, app.is_pov({"look": look})
     job = {"src": src, "segs": [[a, b]], "pov": [" ".join(t.split())[:30] for t in d["bar"]], "title": title, "look": look, "words": words, "sfx": []}
     if not tall:
         x, y, w, h = d["cam"]
@@ -248,15 +248,15 @@ def to_job(d, src, title, look, size, length, words):
         job.update(cam=[round(hold(x, 0, width - w)), round(hold(y, 0, height - h)), int(w), int(h)], game_x=round(hold(d["game_x"], 0, 1), 2), game_y=int(hold(d["game_y"], 0, height * 0.2)))
         if height != 1080:
             job["src_h"] = height
-    if not tall and look != "pov":   # the user's sizes: a small white bar and big gameplay
+    if not tall and not keyed:   # the user's sizes: a small white bar and big gameplay
         job["bar"] = 240
         if "cam_h" not in app.STYLES.get(look, {}):
             job["cam_h"] = [680 if d["face_fills_camera"] else 620, 800]
-    if tall:
-        job["look"] = "pov"   # the other templates need a camera over a game
-    wide = 19 if job["look"] == "pov" else 99
+    if tall and not keyed:
+        job["look"], keyed = "pov", True   # the other templates need a camera over a game
+    wide = 19 if keyed else 99
     plain = lambda t: " ".join("".join(ch for ch in t if ch not in "{}\\" and ch.isprintable()).split())
-    job["caps"] = [{"lines": [["w", l.upper() if job["look"] == "pov" else l] for l in textwrap.wrap(plain(t), wide)]} for t in d["captions"] if plain(t)]
+    job["caps"] = [{"lines": [["w", l.upper() if keyed else l] for l in textwrap.wrap(plain(t), wide)]} for t in d["captions"] if plain(t)]
     return job
 
 

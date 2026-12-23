@@ -18,7 +18,8 @@ render = {"state": "idle"}
 
 
 def is_pov(job):
-    return job.get("look", "pov") == "pov"
+    """Drawn by pov_style.py: the templates with "keys", which need no facecam."""
+    return "keys" in STYLES.get(job.get("look", "pov"), {})
 
 
 # ---- checks -------------------------------------------------------------------------------------------------------------
@@ -76,8 +77,9 @@ def check(job, original):
 
 def warnings(job, rules):
     out = []
-    if len(job.get("sfx", [])) > 3:
-        out.append(f"{len(job['sfx'])} sound effects. Pros use 1 to 3 per clip.")
+    effects = sum(not s[1].startswith("song-") for s in job.get("sfx", []))   # music is not an effect
+    if effects > 3:
+        out.append(f"{effects} sound effects. Pros use 1 to 3 per clip.")
     if job.get("cap_y", 0) > 1500:
         out.append("The captions are very low. The title and buttons of Shorts or TikTok can cover them.")
     at = sorted(pov_style.out_time(job["segs"], f[0]) for f in job.get("flashes", []))

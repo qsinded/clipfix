@@ -44,7 +44,8 @@ def load_styles():
     return {f[:-5]: json.load(open(os.path.join(STYLES, f), encoding="utf8")) for f in sorted(os.listdir(STYLES)) if f.endswith(".json")}
 
 
-KEYS = load_styles()["pov"]["keys"]
+KEYED = {k: v["keys"] for k, v in load_styles().items() if "keys" in v}   # templates that need no facecam; all have the same colour names
+KEYS = KEYED["pov"]
 FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5)}   # colour (BGR), transparency at the start, seconds to fade out
 
 
@@ -132,6 +133,7 @@ def align(caps, heard, segs):
 
 def build(job):
     ev, segs, top = [], job["segs"], job.get("bar", BAR)
+    keys = KEYED.get(job.get("look"), KEYS)
     k0 = top / BAR   # a smaller bar gets smaller text
     small = lambda size: f"\\fs{round(size * k0)}" if k0 != 1 else ""
     if "words" in job:
@@ -147,11 +149,11 @@ def build(job):
     for a, b, tags, shape in flashes(job, top):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for c in job["caps"]:
-        hs = [KEYS[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
+        hs = [keys[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
         y, t0, t1 = job.get("cap_y", CAP_Y) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
-        glow = next((KEYS[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
+        glow = next((keys[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
         for (s, text, st), h in zip(c["lines"], hs):
-            font, size, _, sp = KEYS[s]
+            font, size, _, sp = keys[s]
             bold = 1
             if job.get("font"):   # these fonts are heavy already, so no extra bold
                 new, bold = FONTS[job["font"]], 0

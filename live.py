@@ -273,7 +273,7 @@ delete: id""",
          "action": {"enum": [*ROWS, "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM,
          "cam": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "game_x": NUM,
          "lines": {"type": "array", "items": {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
-             "text": TEXT, "color": {"enum": list(pov_style.KEYS), "description": "pov template only"}}}},
+             "text": TEXT, "color": {"enum": list(pov_style.KEYS), "description": "only when the captions in result start with a [color]"}}}},
          "hot": {"type": "boolean"}, "shout": {"type": "boolean"}, "why": {"type": "string", "description": "The reason, in at most 12 plain words, for the user"}}}},
 ]
 

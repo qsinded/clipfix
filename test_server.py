@@ -14,6 +14,15 @@ class Rules(unittest.TestCase):
         with self.assertRaises(ValueError):
             server.check(job(**more), job())
 
+    def test_any_template_with_keys_needs_no_facecam_and_uses_its_own_captions(self):
+        keys = {k: ["Bangers", 70, "FFFFFF", 1] for k in server.pov_style.KEYS}
+        j = job(look="blocks", caps=[{"lines": [["gold", "HELLO", [11]]], "end": 12}], sfx=[[10, "boom"], [10, "ding"], [10, "pop"], [10, "song-open"]])
+        del j["cam"]
+        with mock.patch.dict(server.STYLES, blocks={"label": "Blocks", "keys": keys}), mock.patch.dict(server.pov_style.KEYED, blocks=keys), mock.patch.dict(server.pov_style.SFX, {"song-open": ("a.wav", 0, 1)}):
+            server.check(j, j)
+            self.assertIn("Bangers", server.pov_style.build(j))
+            self.assertFalse([w for w in server.warnings(j, "") if "sound effects" in w])
+
     def test_good_job_passes(self):
         server.check(job(), job())
 

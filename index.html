@@ -181,7 +181,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 const $ = id => document.getElementById(id), video = document.createElement('video'), ctx = $('cv').getContext('2d')
 video.preload = 'auto'; video.playsInline = true
 let S, setup, clip, job, seen, subs = [], sel = null, past = [], future = [], extra = {}, sounds = {}, playing = false, held = 0, saving = 0, live = false, heard = 0, atStart = null
-const isPov = () => (job.look || 'pov') == 'pov'
+const isPov = () => !!setup.styles[job.look || 'pov']?.keys
 
 // ---- time: the job counts in seconds of the source video; the timeline counts in seconds of the finished clip
 const total = () => job.segs.reduce((n, [a, b]) => n + b - a, 0)
