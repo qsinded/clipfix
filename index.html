@@ -27,6 +27,7 @@ h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
 .row .t{font-variant-numeric:tabular-nums;color:var(--dim);background:none;border:0;padding:6px 0;text-align:left}
 .row input{width:100%}.ln{display:flex;gap:6px;margin-bottom:4px}.ln select{width:86px}
 button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
+.x{margin-left:4px;color:var(--bad)}
 .warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
 pre{white-space:pre-wrap;color:var(--dim);font:13px/1.45 "Segoe UI",sans-serif;margin:0}
 footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
@@ -66,6 +67,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <label><input type="checkbox" id="ad"> Show #ad (only if the campaign asks for it)</label>
   <h2>Template</h2><div id="tpl"></div>
   <h2>Captions</h2><div id="caps"></div>
+  <h2>Sounds</h2><div id="sfxs"></div>
   <h2>Campaign rules</h2><pre id="rules"></pre>
 </section>
 <footer>
@@ -331,6 +333,18 @@ function draw() {
     $('rules').textContent = seen.rules || 'No rules.txt in this campaign folder. Check the brief yourself before posting.'
   }
   picked(el)
+  const cross = (row, i, name) => {
+    const b = el('button', 'x', {}, '✕')
+    b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.onclick = () => remove({row, i})
+    return b
+  }
+  $('sfxs').replaceChildren(...(job.sfx || []).map((s, i) => {
+    const row = el('div', 'row' + (sel?.row == 'sfx' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(s[0]))), end = el('div', '', {})
+    t.title = 'Go to this sound'
+    t.onclick = () => { pause(); seek(toOut(s[0])); sel = {row: 'sfx', i}; draw() }
+    end.append(cross('sfx', i, s[1])); row.append(t, el('div', '', {padding: '6px 0'}, s[1]), end)
+    return row
+  }))
   $('caps').replaceChildren(...job.caps.map((c, i) => {
     const row = el('div', 'row' + (sel?.row == 'caps' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(start(c)))), mid = el('div', '', {}), end = el('div', '', {})
     t.title = 'Go to this caption'
@@ -352,6 +366,7 @@ function draw() {
       const b = el('button', c[key] ? 'on' : '', {marginLeft: '4px'}, name)
       b.title = tip; b.setAttribute('aria-pressed', !!c[key]); b.onclick = () => edit(() => { c[key] ? delete c[key] : c[key] = true }); end.append(b)
     }
+    end.append(cross('caps', i, text(c)))
     row.append(t, mid, end)
     return row
   }))
@@ -410,9 +425,9 @@ function grab(ev, it, e) {
   e.onpointercancel = () => { e.onpointermove = null; draw() }
   e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; edit(() => move(it, d / px * total(), edge)); draw() }
 }
-function remove() {
-  if (!sel) return
-  const {row, i} = sel; sel = null
+function remove({row, i} = sel || {}) {
+  if (!row) return
+  sel = null
   edit(() => job[row].splice(i, 1))
 }
 
@@ -427,7 +442,7 @@ $('play').onclick = toggle
 $('undo').onclick = () => step(past, future)
 $('redo').onclick = () => step(future, past)
 $('fresh').onclick = () => open(clip, true).catch(e => say(e.message, true))
-$('del').onclick = remove
+$('del').onclick = () => remove()
 $('clip').onchange = () => { document.activeElement.blur(); open($('clip').value).catch(e => { say(e.message, true); $('clip').value = clip }) }
 $('look').onchange = () => edit(() => { job.look = $('look').value })
 for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v], ['title', v => job.title = v]]) $(id).onchange = () => edit(() => set($(id).value.trim()))
