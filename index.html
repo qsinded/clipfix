@@ -8,7 +8,7 @@
 :root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#2f6bc4;--sfx:#8a4bc0;--big:#1f7a5c;--bad:#ff8b7a}
 *{box-sizing:border-box}
 main{display:contents}
-body{margin:0;height:100vh;display:grid;grid-template:"top top top" auto "see side chat" minmax(0,1fr) "see time time" auto/clamp(240px,24vw,420px) minmax(0,1fr) minmax(270px,25vw);background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
+body{margin:0;height:100vh;display:grid;grid-template:"top top top" auto "chat side see" minmax(0,1fr) "time time see" auto/minmax(270px,25vw) minmax(0,1fr) clamp(324px,min(30vw,(100vh - 160px)*9/16),560px);background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
 header{grid-area:top;display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 h1{font-size:17px;margin:0 6px 0 0}
 select,input,button{font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
@@ -17,13 +17,13 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--go);vertical-alig
 :focus-visible{outline:2px solid var(--go);outline-offset:1px}
 #clip{flex:1 1 180px;min-width:0;max-width:460px}.push{margin-left:auto}
 .main{background:var(--go);color:#1a1500;border-color:var(--go);font-weight:600}.main:hover:not(:disabled){background:#ffdf73}
-#stage{grid-area:see;border-right:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
-#screen{position:relative;flex:1;min-height:0;aspect-ratio:9/16;max-width:100%}
+#stage{grid-area:see;border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
+#screen{position:relative;flex:0 1 auto;width:100%;min-height:0;aspect-ratio:9/16}
 #screen canvas,#screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:6px}
-#play{min-width:76px}.mid{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap}#clock{font-variant-numeric:tabular-nums;min-width:104px}
+#play{min-width:76px}.mid{display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%}#clock{font-variant-numeric:tabular-nums;flex:1 0 104px;text-align:center}
 #side{grid-area:side;padding:12px 14px;overflow:auto;min-height:0}
 h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
-#warn:empty+h2{margin-top:0}.bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:6px 14px}.bar label{display:grid;grid-template-columns:56px 1fr;gap:8px;align-items:center}.bar .tick{display:block}summary{cursor:pointer;color:var(--dim)}summary+div{padding-top:6px}.pick{display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;margin-bottom:8px}.bar input:not([type=checkbox]){width:100%;background:#fff;color:#000;font-weight:600}
+#warn:empty+h2{margin-top:0}.bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:6px 14px}.bar label{display:grid;grid-template-columns:56px 1fr;gap:8px;align-items:center}.bar .tick{display:block}summary{cursor:pointer;color:var(--dim)}summary+div{padding-top:6px}.pick{display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;margin-bottom:8px}.bar input:not([type=checkbox]){width:100%;background:#fff;color:#000;font-weight:600}
 .row{display:grid;grid-template-columns:62px 1fr auto;gap:8px;align-items:start;padding:5px 6px;border-radius:6px}
 .row.now{background:#272b33}.row.sel{box-shadow:inset 3px 0 var(--go)}
 .row .t{font-variant-numeric:tabular-nums;color:var(--dim);background:none;border:0;padding:6px 0;text-align:left}
@@ -46,13 +46,13 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:18px;width:min(480px,92vw)}dialog::backdrop{background:#000a}
 dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top:4px}dialog textarea{width:100%;margin-top:4px;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:vertical}#rudlg{width:min(820px,94vw);max-height:92vh}
 #tpl p{margin:0 0 6px}#tpl a{color:var(--go)}
-#chat{grid-area:chat;border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:8px}
+#chat{grid-area:chat;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:12px 14px;gap:8px}
 #log{flex:1;overflow:auto;min-height:0;display:flex;flex-direction:column;gap:6px}
 #log>*{margin:0;padding:6px 8px;border-radius:6px;overflow-wrap:anywhere;flex:none}
 #log .ask{background:#2c3a52;margin-left:24px}#log .end{color:var(--dim);font-size:14px;padding:0 8px}
 #log .did{background:#222630;border:0;border-left:3px solid var(--go);text-align:left;border-radius:0 6px 6px 0}#log .did span{display:block;color:var(--dim);font-size:14px}
 #chat textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:none}
-#msg{min-height:2.8em;color:var(--dim);text-align:center}
+#msg{min-height:1.4em;color:var(--dim);text-align:center}
 #modlg{width:min(980px,94vw);max-height:92vh}
 #moform{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:10px;align-items:end}#moform label{margin:0}
 #mobar{display:flex;gap:10px;align-items:center;margin-bottom:12px}#mobar h2{margin:0;flex:1}
@@ -63,7 +63,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 .empty #first{display:block}.empty main>*,.empty header :is(#clip,#undo,#redo,#fresh,#moments,#render){display:none!important}
 #keydlg dl{display:grid;grid-template-columns:auto 1fr;gap:8px 16px}#keydlg dd{margin:0}kbd{font:inherit;background:#272b33;border:1px solid var(--line);border-radius:4px;padding:1px 7px}
 @media (max-width:900px),(max-height:540px){   /* small window or big zoom: one column that scrolls, nothing is squeezed away */
-  body:not(.empty){display:block;height:auto}#stage,#chat{border:0}#screen{flex:none;height:max(300px,70vh)}#side{overflow:visible}#log{max-height:50vh}
+  body:not(.empty){display:block;height:auto}#stage,#chat{border:0}#screen{flex:none;width:auto;height:max(300px,70vh)}.mid{max-width:420px}#side{overflow:visible}#log{max-height:50vh}
   #moform{grid-template-columns:1fr}.mo{grid-template-columns:24px 1fr auto}.mo>div{grid-column:1/-1}
 }
 </style>
@@ -83,8 +83,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <main>
 <section id="stage" aria-label="Preview">
   <div id="screen"><canvas id="cv" width="1080" height="1920" role="img" aria-label="Preview of the clip"></canvas><img id="exact" alt="Exact frame" hidden></div>
-  <div class="mid"><button id="play" aria-keyshortcuts="Space">Play</button><span id="clock"></span></div>
-  <div><button id="frame" title="Render this one moment exactly as the finished clip will look">Show exact frame</button></div>
+  <div class="mid"><button id="play" aria-keyshortcuts="Space">Play</button><span id="clock"></span><button id="frame" title="Render this one moment exactly as the finished clip will look">Exact frame</button></div>
   <div id="msg" role="status"></div>
 </section>
 <section id="bottom" aria-label="Timeline">
