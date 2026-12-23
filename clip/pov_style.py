@@ -9,11 +9,15 @@ styles: w (plain white), red, gold, blue, green
 Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off the top, stack the facecam over the gameplay (16:9 source). card/end_line/hold are optional.
 "src_h": source height if not 1080. "ad": true prints #ad in the bar, ONLY when the campaign rules ask for it.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
+Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
+"font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
 """
-import difflib, json, os, re, subprocess, sys
+import difflib, json, os, re, shutil, subprocess, sys
 
 from clip_tools import load_words
+import font_info
+from font_info import FONTS
 
 BAR, KEEP = 330, 1390          # bar height; source rows kept (burned-in captions start at about 1400)
 CAP_Y, NOTE_Y = 1400, 1585
@@ -34,6 +38,39 @@ def load_styles():
 
 
 KEYS = load_styles()["pov"]["keys"]
+FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5)}   # colour (BGR), transparency at the start, seconds to fade out
+
+
+def flashes(job, top):
+    """[(start, end, tags, drawing)] in clip time: a colour over the picture that fades out, under the captions."""
+    out = []
+    for t, name in job.get("flashes", []):
+        colour, see, last = FLASH[name]
+        a, b = out_time(job["segs"], t), out_time(job["segs"], t + last)
+        if b > a:
+            out.append((a, b, f"\\an7\\pos(0,0)\\bord0\\shad0\\1c&H{colour}&\\1a&H{see}&\\fad(0,{round((b - a) * 1000)})\\p1", f"m 0 {top} l 1080 {top} 1080 1920 0 1920"))
+    return out
+
+
+def zoom_at(job, t):
+    return next((z[2] for z in job.get("zooms", []) if z[0] <= t < z[1]), 1)
+
+
+def zoomed(box, z):
+    """The middle of a crop box, z times closer."""
+    x, y, w, h = box
+    return [x + w * (1 - 1 / z) / 2, y + h * (1 - 1 / z) / 2, w / z, h / z]
+
+
+def even(box):
+    x, y, w, h = box
+    return f"{round(w / 2) * 2}:{round(h / 2) * 2}:{round(x)}:{round(y)}"
+
+
+def splits(job, a, b, *more):
+    """The part a-b cut wherever a zoom (or another change) starts or ends."""
+    cuts = sorted({a, b, *(t for z in job.get("zooms", []) for t in z[:2] if a < t < b), *(t for t in more if a < t < b)})
+    return list(zip(cuts, cuts[1:]))
 
 
 def ts(t):
@@ -98,14 +135,21 @@ def build(job):
     for k, line in enumerate(job["pov"]):
         add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}}}{line}")
     add(6, 0, end, "Show", f"{{{drop(284)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
+    for a, b, tags, shape in flashes(job, BAR):
+        add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for c in job["caps"]:
         hs = [KEYS[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
         y, t0, t1 = CAP_Y - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
         glow = next((KEYS[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
         for (s, text, st), h in zip(c["lines"], hs):
             font, size, _, sp = KEYS[s]
+            bold = 1
+            if job.get("font"):   # these fonts are heavy already, so no extra bold
+                new, bold = FONTS[job["font"]], 0
+                size, sp = round(min(size * FONTS[font]["cap"] / new["cap"], (1000 / len(text) - 2) / new["up"])), 2
+                font = job["font"]
             body = words(text, [o(x) for x in st], t0)
-            base = f"\\pos(540,{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b1\\fad(0,180)"
+            base = f"\\pos(540,{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b{bold}\\fad(0,180)"
             if s == "gold":
                 base += "\\i1"
             add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}")
@@ -126,6 +170,15 @@ def build(job):
         "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"] + ev) + "\n"
 
 
+def fonts_here():
+    """ffmpeg's ass filter cannot take C:\\ paths, so the fonts are copied next to the job."""
+    os.makedirs("fonts_tmp", exist_ok=True)
+    for x in os.listdir(font_info.HERE):
+        if x.lower().endswith(".ttf") and not os.path.exists(f"fonts_tmp/{x}"):
+            shutil.copyfile(os.path.join(font_info.HERE, x), f"fonts_tmp/{x}")
+    return ":fontsdir=fonts_tmp"
+
+
 def main(jobfile, out, sound_only=False):
     job = json.load(open(jobfile, encoding="utf8"))
     os.chdir(os.path.dirname(os.path.abspath(jobfile)))
@@ -133,27 +186,37 @@ def main(jobfile, out, sound_only=False):
     open(ass, "w", encoding="utf8").write(build(job))
     parts, f = job["segs"] + ([job["card"]] if "card" in job else []), ""
     hold, cam = job.get("hold", 0), job.get("cam")
+    fonts = fonts_here() if job.get("font") else ""
     for i, (a, b) in enumerate(parts):
         if sound_only:
             f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
             continue
+        cut = splits(job, a, b) if i < len(job["segs"]) else [(a, b)]
+        bits = [(f"{i}z{k}" if len(cut) > 1 else str(i), s, e, zoom_at(job, s) if i < len(job["segs"]) else 1, f"v{i}z{k}" if len(cut) > 1 else f"v{i}") for k, (s, e) in enumerate(cut)]
         if cam:
             x, y, w, h = cam
             ch = round(1080 * h / w / 2) * 2
             gh = 1920 - BAR - ch
             gy, sh = job.get("game_y", 0), job.get("src_h", 1080)  # gy = rows cut off the top (game logo, HUD)
             gw = round((sh - gy) * 1080 / gh / 2) * 2
-            f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,split[c{i}][g{i}];[c{i}]crop={w}:{h}:{x}:{y},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
-                  f"[g{i}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{i}];"
-                  f"[cc{i}][gg{i}]vstack,pad=1080:1920:0:{BAR}:black,setsar=1[v{i}];")
-        view = f",crop=1080:{job.get('keep', KEEP)}:0:0,pad=1080:1920:0:{BAR}:black" if i < len(job["segs"]) else ""
+            for n, s, e, z, name in bits:
+                box = even(zoomed(cam, z)) if z > 1 else f"{w}:{h}:{x}:{y}"
+                f += (f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS,split[c{n}][g{n}];[c{n}]crop={box},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{n}];"
+                      f"[g{n}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{n}];"
+                      f"[cc{n}][gg{n}]vstack,pad=1080:1920:0:{BAR}:black,setsar=1[{name}];")
+        keep = job.get("keep", KEEP)
         if not cam:
-            f += f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS{view},setsar=1[v{i}];"
+            for n, s, e, z, name in bits:
+                close = f",crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else f",crop=1080:{keep}:0:0"
+                view = f"{close},pad=1080:1920:0:{BAR}:black" if i < len(job["segs"]) else ""
+                f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{view},setsar=1[{name}];"
+        if len(bits) > 1:
+            f += "".join(f"[{x[4]}]" for x in bits) + f"concat=n={len(bits)}:v=1:a=0[v{i}];"
         f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
     n = range(len(parts))
     f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
     if not sound_only:
-        f += f"[cv]tpad=stop_mode=clone:stop_duration={hold},ass={ass},format=yuv420p[v];"
+        f += f"[cv]tpad=stop_mode=clone:stop_duration={hold},ass={ass}{fonts},format=yuv420p[v];"
     f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,apad=pad_dur={hold}[voice];"
     sfx, first = job.get("sfx", []), 2 if sound_only else 1  # sound_only: input 1 is the finished video
     for k, (t, name, *gain) in enumerate(sfx):

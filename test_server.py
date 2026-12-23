@@ -30,6 +30,15 @@ class Rules(unittest.TestCase):
         self.bad(segs=[[20, 10]])
         self.bad(segs=[])
 
+    def test_zooms_flashes_and_font(self):
+        server.check(job(zooms=[[11, 12, 1.2]], flashes=[[11, "red"]], font="Anton"), job())
+        self.bad(zooms=[[12, 11, 1.2]])
+        self.bad(zooms=[[11, 12, 1]])
+        self.bad(flashes=[[11, "}{"]])
+        self.bad(font="Nope")
+        self.assertTrue(any("seizures" in w for w in server.warnings(job(flashes=[[11 + n / 5, "white"] for n in range(4)]), "")))
+        self.assertEqual(server.warnings(job(flashes=[[11 + n / 2, "white"] for n in range(4)]), ""), [])
+
     def test_text_cannot_carry_subtitle_commands(self):
         self.bad(title="{\\fs900}x")
         self.bad(caps=[{"lines": [["w", "OH\nNO", [11, 11.5]]], "end": 13}])

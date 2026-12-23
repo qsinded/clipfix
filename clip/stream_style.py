@@ -12,14 +12,15 @@ Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps,
   who    {"josh": {"color": "RRGGBB", "face": [file, second, [x,y,w,h]]}}; a caption with "who": "josh" gets that colour and round face
   guests [{"src": file, "at": source second in that file for start, "start": t, "end": t, "cam": [x,y,w,h]}] friends' cameras, bottom half
   sfx    1-3 only: boom on the punch, pop when a face or message appears
+  zooms, flashes, font   as in pov_style.py; a zoom punches in on the camera
 Caption "shout": true = capitals and bigger. Caption "hot": true = the style's accent colour.
 """
 import json, os, re, subprocess, sys, textwrap
 
-from pov_style import BAR, DEBLOCK, SFX, SFX_DIR, align, load_styles, out_time, ts
+from font_info import FONTS
+from pov_style import BAR, DEBLOCK, SFX, SFX_DIR, align, flashes, fonts_here, load_styles, out_time, splits, ts, zoom_at, zoomed
 from clip_tools import load_words
 
-FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
 # Optional: words (at most this many on screen at a time), edge (outline), accent (RRGGBB of a "hot" caption), color, edge_color, on_seam, cam_h [small, big]
 LOOKS = {k: v for k, v in load_styles().items() if "font" in v}
@@ -30,6 +31,19 @@ def layout(job):
     """(top of the picture, camera height before the punch, after it)"""
     top = BAR if job.get("pov") else 0
     return (top, *LOOKS[job["look"]].get("cam_h", (700, 886 if top else 980)))
+
+
+def style_of(job):
+    """The look, with the job's own font if it has one: letters keep their height, lines keep their width."""
+    style, name = LOOKS[job["look"]], job.get("font")
+    if not name or name == style["font"]:
+        return style
+    old, new, w = FONTS[style["font"]], FONTS[name], "up" if style["upper"] else "low"
+    k = old["cap"] / new["cap"]
+    limit = style["limit"] * old[w] / new[w] / k
+    small = min(limit / 12, 1)   # very wide fonts get smaller, so that long words still fit
+    return {**style, "font": name, "size": round(style["size"] * k * small), "hook_size": round(style["hook_size"] * k * small),
+            "line_h": round(style["line_h"] * small), "limit": min(int(limit / small + 0.001), 26)}
 
 
 def bgr(rgb):
@@ -59,16 +73,15 @@ def windows(job):
 
 
 def pieces(job):
-    """Split the segments wherever the camera changes size: [(start, end, is_big)]."""
+    """Split the segments wherever the camera changes size or zooms: [(start, end, is_big)]."""
     out = []
     for a, b in job["segs"]:
-        cuts = sorted({a, b, *(t for w in windows(job) for t in w if a < t < b)})
-        out += [(x, y, any(s <= x < e for s, e in windows(job))) for x, y in zip(cuts, cuts[1:])]
+        out += [(x, y, any(s <= x < e for s, e in windows(job))) for x, y in splits(job, a, b, *(t for w in windows(job) for t in w))]
     return out
 
 
 def build(job):
-    style = LOOKS[job["look"]]
+    style = style_of(job)
     font, size, hook_size, upper, limit, line_h = (style[k] for k in ("font", "size", "hook_size", "upper", "limit", "line_h"))
     segs, ev = job["segs"], []
     top, SMALL, BIG = layout(job)
@@ -91,6 +104,8 @@ def build(job):
             text = re.sub(r"\*(.+?)\*", lambda m: f"{{\\1c&H{bgr(next(colours))}&}}{m[1]}{{\\1c&HFFFFFF&}}", line.upper() if upper else line)
             y = SMALL + (k - (len(job["hook"]) - 1) / 2) * line_h * hook_size / size
             add(4, 0, stop, f"\\pos(540,{y:.0f})\\fs{hook_size}\\bord9\\shad3", text)
+    for a, b, tags, shape in flashes(job, top):
+        add(1, a, b, tags, shape)
     if job.get("credit"):
         add(4, 0, end, "\\pos(540,1500)\\fs44\\bord4\\1a&H40&", job["credit"])
     faces = []
@@ -143,7 +158,7 @@ def main(jobfile, out):
         ch = BIG if is_big else SMALL
         gh = 1920 - top - ch
         gw = round((sh - gy) * 1080 / gh / 2) * 2
-        f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps=60,split[c{i}][g{i}];[c{i}]{fit(job['cam'], 1080, ch)},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
+        f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps=60,split[c{i}][g{i}];[c{i}]{fit(zoomed(job['cam'], zoom_at(job, a)), 1080, ch)},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
               f"[g{i}]crop={gw}:{sh - gy}:(iw-{gw})*{gx[is_big]}:{gy},scale=1080:{gh}:flags=lanczos[gg{i}];[cc{i}][gg{i}]vstack,pad=1080:1920:0:{top}:black,setsar=1[v{i}];")
     f += "".join(f"[v{i}]" for i in range(len(pcs))) + f"concat=n={len(pcs)}:v=1:a=0[base];"
     last, n = "base", 1
@@ -179,10 +194,7 @@ def main(jobfile, out):
         inputs += ["-i", SFX_DIR + file]
         f += f"[{n + k}:a]atrim={lead},asetpts=PTS-STARTPTS,aresample=48000,volume={vol * (gain[0] if gain else 1):.3f},adelay={round(o(t) * 1000)}:all=1[s{k}];"
     f += "[voice]" + "".join(f"[s{k}]" for k in range(len(sfx))) + f"amix=inputs={len(sfx) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
-    os.makedirs("fonts_tmp", exist_ok=True)   # ffmpeg's ass filter cannot take C:\ paths, so the fonts are copied next to the job
-    for x in os.listdir(FONTS):
-        if x.endswith(".ttf") and not os.path.exists(f"fonts_tmp/{x}"):
-            open(f"fonts_tmp/{x}", "wb").write(open(os.path.join(FONTS, x), "rb").read())
+    fonts_here()
     tmp = os.path.splitext(out)[0] + ".part.mp4"
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f, "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "fast",
                     "-crf", "18", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmp], check=True)
@@ -195,5 +207,7 @@ if __name__ == "__main__":
     assert phrases({"lines": [["w", "OH NO, MY GAME", [1, 1.2, 1.4, 1.6]]]}, 22) == [(1, ["OH NO, MY GAME"])]
     assert phrases({"lines": [["w", "WAIT WHY ARE WE STACKED HERE", [1, 1, 1, 1, 1, 1]]]}, 20) == [(1, ["WAIT WHY ARE WE", "STACKED HERE"])]
     assert "&H40FF40&}$0" in build({"look": "caps", "segs": [[0, 1]], "caps": [], "hook": ["a *$0* b"]})[0]
+    assert pieces({"segs": [[0, 10]], "zooms": [[2, 4, 1.2]]}) == [(0, 2, False), (2, 4, False), (4, 10, False)]
+    assert zoomed([0, 0, 400, 200], 2) == [100, 50, 200, 100]
     assert fit([0, 0, 400, 260], 1080, 1080) == "crop=260:260:70:0" and bgr("112233") == "332211"
     main(sys.argv[1], os.path.abspath(sys.argv[2]))

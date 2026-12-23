@@ -48,6 +48,22 @@ class Styles(unittest.TestCase):
     def test_flash_style_shows_two_words_at_a_time(self):
         self.assertEqual(self.texts(self.job()), ["NO FACE", "CAM AT", "ALL"])
 
+    def test_every_font_fits_the_screen_at_the_same_letter_height(self):
+        from font_info import FONTS
+        for name, f in FONTS.items():
+            s = stream_style.style_of(self.job(font=name))
+            self.assertLessEqual(s["limit"] * s["size"] * f["up"], 1010, name)
+            self.assertLessEqual(s["size"] * f["cap"], 146 * 0.648 + 1, name)
+            self.assertGreaterEqual(s["limit"], 11, name)
+
+    def test_flash_fades_and_skips_moments_that_were_cut_out(self):
+        text = stream_style.build(self.job(segs=[[0, 5], [6, 10]], flashes=[[2, "white"], [5.2, "red"], [9.9, "red"]]))[0]
+        self.assertEqual([l.split(",")[1:3] for l in text.splitlines() if l.startswith("Dialogue: 1")], [["0:00:02.00", "0:00:02.30"], ["0:00:08.90", "0:00:09.00"]])
+
+    def test_pov_captions_take_the_font(self):
+        job = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "font": "Anton", "caps": [{"lines": [["red", "NO WAY", [1, 1.2]]], "end": 3}]}
+        self.assertIn("\\fnAnton\\fs", pov_style.build(job)[0:] )
+
     def test_hot_caption_uses_the_accent_colour(self):
         job = self.job()
         self.assertNotIn("&HE6FF00&", stream_style.build(copy.deepcopy(job))[0])

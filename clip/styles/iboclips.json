@@ -6,10 +6,12 @@
  "upper": true,
  "limit": 18,
  "line_h": 120,
- "rules": "Studied from youtube.com/shorts/sUZAGxK3ARE. One or two words at a time in capitals, sitting on the line between camera and game. White; the accent colour only for the key word, a name, or a *stage direction* such as *LAUGHS* or *SHOCKED* (up to 4 per clip). Camera slightly bigger than the game. A cut or size change about every 2 seconds. Start on the first word, no intro. One loud hit on the biggest reaction.",
+ "rules": "Studied from youtube.com/shorts/sUZAGxK3ARE. One or two words at a time in capitals, sitting on the line between camera and game. White; the accent colour only for the key word, a name, or a *stage direction* such as *LAUGHS* or *SHOCKED* (up to 4 per clip). Camera slightly bigger than the game. A cut or size change about every 2 seconds. Start on the first word, no intro. One loud hit on the biggest reaction, with a red flash on it. Punch in on the camera (zoom 1.2) for a reaction, held until the next cut, about once every 4 seconds. A white flash only on a change of scene.",
  "words": 2,
  "edge": 14,
  "accent": "00FFE6",
+ "zoom": 1.2,
+ "flash": "red",
  "on_seam": true,
  "cam_h": [
   826,

@@ -6,7 +6,7 @@ import server, template
 
 def seen(**more):
     return {"font": "Impact", "capitals": True, "letter_height": 0.05, "words_at_once": 2, "outline": 0.007, "text_color": "FFFFFF", "outline_color": "000000",
-            "accent": "00FFE6", "on_seam": True, "camera_share": [0.52, 0.6], "rules": "Two words at a time.", "not_copied": ["red flash"], **more}
+            "accent": "00FFE6", "on_seam": True, "camera_share": [0.52, 0.6], "zoom": 1.2, "flash": "red", "rules": "Two words at a time.", "not_copied": ["red flash"], **more}
 
 
 class Style(unittest.TestCase):
@@ -14,6 +14,11 @@ class Style(unittest.TestCase):
         s = template.to_style("My look", "https://youtu.be/x", seen(), 20, 9)
         self.assertEqual((s["size"], s["limit"], s["words"], s["edge"]), (148, 17, 2, 7))   # the hand-made iboclips style has 146, 18, 2
         self.assertEqual((s["label"], s["source"], s["cuts_per_10s"], s["cam_h"]), ("My look", "https://youtu.be/x", 4.5, [826, 954]))
+
+    def test_zoom_and_flash(self):
+        s = template.to_style("x", "", seen(zoom=9), 20, 0)
+        self.assertEqual((s["zoom"], s["flash"]), (1.6, "red"))
+        self.assertFalse({"zoom", "flash"} & template.to_style("x", "", seen(zoom=None, flash=None), 20, 0).keys())
 
     def test_no_facecam_and_no_accent_keep_the_defaults(self):
         s = template.to_style("x", "", seen(camera_share=None, accent=None, words_at_once=None), 20, 0)

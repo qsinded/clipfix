@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 from="$HOME/.claude/skills/clip"
 mkdir -p clip/fonts clip/styles
-cp "$from/pov_style.py" "$from/stream_style.py" "$from/clip_tools.py" clip/
+cp "$from/pov_style.py" "$from/stream_style.py" "$from/clip_tools.py" "$from/font_info.py" clip/
 cp "$from"/fonts/* clip/fonts/
 cp "$from"/styles/*.json clip/styles/   # not the pictures next to them: they come from other people's videos
 git add -A

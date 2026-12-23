@@ -5,9 +5,6 @@
 <link rel="icon" href="data:,">
 <title>Clip Fixer</title>
 <style>
-@font-face{font-family:"Baloo2XB";src:url(/font/Baloo2XB.ttf)}
-@font-face{font-family:"Bebas Neue";src:url(/font/BebasNeue-Regular.ttf)}
-@font-face{font-family:"Poppins ExtraBold";src:url(/font/Poppins-ExtraBold.ttf)}
 :root{color-scheme:dark;--bg:#15171b;--panel:#1d2026;--line:#31363f;--text:#eceef1;--dim:#9aa3b0;--go:#ffd23f;--cap:#3f7fd9;--sfx:#a565d8;--big:#2f9c78;--bad:#ff8b7a}
 *{box-sizing:border-box}
 body{margin:0;height:100vh;display:grid;grid-template:auto 1fr auto/minmax(260px,38vh) 1fr;background:var(--bg);color:var(--text);font:15px/1.4 "Segoe UI",sans-serif}
@@ -16,7 +13,7 @@ header b{font-size:17px;margin-right:6px}
 select,input,button{font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:6px 10px}
 button{cursor:pointer}button:hover:not(:disabled){background:#323843}button:disabled{opacity:.4;cursor:default}
 :focus-visible{outline:2px solid var(--go);outline-offset:1px}
-#clip{max-width:230px}.push{margin-left:auto}
+#clip{max-width:210px}#look,#font{max-width:150px}.push{margin-left:auto}
 .main{background:var(--go);color:#1a1500;border-color:var(--go);font-weight:600}.main:hover:not(:disabled){background:#ffdf73}
 #stage{padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
 #screen{position:relative;flex:1;min-height:0;aspect-ratio:9/16;max-width:100%}
@@ -34,10 +31,10 @@ button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
 pre{white-space:pre-wrap;color:var(--dim);font:13px/1.45 "Segoe UI",sans-serif;margin:0}
 footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-#tl{position:relative;height:138px;margin-left:86px;touch-action:none;user-select:none}
+#tl{position:relative;height:168px;margin-left:86px;touch-action:none;user-select:none}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:13px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
-.it{position:absolute;height:28px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:12px;line-height:28px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
+.it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:12px;line-height:24px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
 .it.sel{outline:2px solid var(--go);z-index:2}
 .it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff5}
 #head{position:absolute;top:0;bottom:0;width:2px;background:var(--go);pointer-events:none;z-index:3}
@@ -51,7 +48,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <header>
   <b>Clip Fixer</b>
   <select id="clip" aria-label="Clip"></select>
-  <label>Template <select id="look"></select></label><button id="newtpl">New template from a link</button>
+  <label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="newtpl" title="Copy the editing style of a video you like">New template</button>
   <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
   <button id="fresh" title="Go back to the clip as Claude made it. You can undo this.">Start over</button>
   <span id="msg" class="push" role="status"></span>
@@ -75,7 +72,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div id="tools">
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
-    <button id="addbig">Add big camera</button>
+    <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button>
     <span id="picked" class="push"></span>
     <button id="del" title="Delete key">Delete</button>
   </div>
@@ -188,10 +185,9 @@ function parse(ass) {
 }
 const rgb = c => '#' + c.slice(4, 6) + c.slice(2, 4) + c.slice(0, 2), sizes = {}
 // [above, below] the baseline as the renderer measures these fonts (their Windows metrics); browsers read other numbers
-const METRICS = {'Baloo2XB': [1.05, 0.524], 'Bebas Neue': [0.95, 0.35], 'Poppins ExtraBold': [1.135, 0.627]}
 function fontOf(e) {   // subtitle sizes count the whole line height, canvas sizes only the letter box
   const name = `${e.i ? 'italic ' : ''}${e.b ? 'bold ' : ''}`, key = name + e.fn
-  if (!sizes[key]) { ctx.font = `${name}200px "${e.fn}"`; const m = ctx.measureText('H'), [up, down] = METRICS[e.fn] || [m.fontBoundingBoxAscent / 200, m.fontBoundingBoxDescent / 200]; sizes[key] = {em: 1 / (up + down), mid: (up - down) / (up + down) / 2} }
+  if (!sizes[key]) { ctx.font = `${name}200px "${e.fn}"`; const m = ctx.measureText('H'), f = setup.fonts[e.fn], [up, down] = f ? [f.above, f.below] : [m.fontBoundingBoxAscent / 200, m.fontBoundingBoxDescent / 200]; sizes[key] = {em: 1 / (up + down), mid: (up - down) / (up + down) / 2} }
   return [`${name}${e.fs * sizes[key].em}px "${e.fn}"`, e.fs * sizes[key].mid]
 }
 function drawSubs(t) {
@@ -237,12 +233,13 @@ function paint() {
   if (playing) follow(o)
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1080, 1920)
   const inside = r => t >= r[0] && t < (r[1] ?? Infinity), big = !isPov() && (job.big || []).some(inside)
+  const zoom = job.zooms?.find(inside)?.[2] || 1, near = ([x, y, w, h]) => [x + w * (1 - 1 / zoom) / 2, y + h * (1 - 1 / zoom) / 2, w / zoom, h / zoom]
   const box = seen.boxes[+big], bar = seen.bar, sh = job.src_h || 1080, gy = job.game_y || 0
   if (box.cam) {
     const gh = 1920 - bar - box.h, gw = (sh - gy) * 1080 / gh
-    pic(video, box.cam, 0, bar, 1080, box.h)
+    pic(video, near(box.cam), 0, bar, 1080, box.h)
     pic(video, [(video.videoWidth - gw) * box.gx, gy, gw, sh - gy], 0, bar + box.h, 1080, gh)
-  } else pic(video, [0, 0, 1080, seen.keep], 0, bar, 1080, seen.keep)
+  } else pic(video, near([0, 0, 1080, seen.keep]), 0, bar, 1080, seen.keep)
   if (!isPov()) {
     const live = (job.guests || []).filter(g => t >= g.start && t < g.end)
     live.forEach((g, i) => { const w = 1080 / live.length, y = bar + box.h; pic(side(g.src, g.at + o - toOut(g.start), 'g' + job.guests.indexOf(g)), fit(g.cam, w, 1920 - y), i * w, y, w, 1920 - y) })
@@ -291,12 +288,14 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 58], big: ['Big camera', 92]}
+const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], big: ['Big camera', 80], zooms: ['Zooms', 108], flashes: ['Flashes', 136]}
 function items() {
   return [
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
     ...(job.sfx || []).map((s, i) => ({row: 'sfx', i, a: s[0], name: s[1], colour: 'var(--sfx)'})),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
+    ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#b8642f'})),
+    ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
   ]
 }
 function draw() {
@@ -306,7 +305,7 @@ function draw() {
   const ruler = el('div', '', {}); ruler.id = 'ruler'
   for (let s = 0; s <= T; s += T > 40 ? 5 : 2) ruler.append(el('span', '', {left: s / T * 100 + '%'}, s + 's'))
   tl.append(ruler)
-  for (const [name, top] of Object.values(ROWS)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, name), el('div', 'track', {top: top + 'px', height: '30px'}))
+  for (const [name, top] of Object.values(ROWS)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, name), el('div', 'track', {top: top + 'px', height: '26px'}))
   let at = 0
   for (const [a, b] of job.segs.slice(0, -1)) { at += b - a; tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
   for (const it of items()) {
@@ -321,7 +320,7 @@ function draw() {
   tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
 
   $('p0').value = job.pov[0]; $('p1').value = job.pov[1]; $('title').value = job.title; $('ad').checked = !!job.ad
-  $('look').value = job.look || 'pov'
+  $('look').value = job.look || 'pov'; $('font').value = job.font || ''
   const tpl = setup.styles[$('look').value], link = el('a', '', {}, 'Watch the video it copies')
   if (/^https?:/.test(tpl.source)) Object.assign(link, {href: tpl.source, target: '_blank', rel: 'noreferrer'})
   $('tpl').replaceChildren(el('p', '', {}, tpl.rules), ...(tpl.not_copied?.length ? [el('p', 'warn', {}, `In the video but not copied: ${tpl.not_copied.join(', ')}`)] : []), ...(link.href ? [link] : []))
@@ -363,6 +362,16 @@ function picked(el) {
   p.replaceChildren()
   if (!it) { sel = null; $('del').disabled = true; p.textContent = 'Click something on the timeline to change it'; return }
   p.append(`${it.name.slice(0, 30)}  ${fmt(toOut(it.a))}  `)
+  if (it.row == 'flashes') {
+    const s = el('select', '', {}); s.setAttribute('aria-label', 'Flash color')
+    s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]
+    s.onchange = () => edit(() => { job.flashes[it.i][1] = s.value }); p.append(s)
+  }
+  if (it.row == 'zooms') {
+    const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
+    Object.assign(v, {type: 'range', min: 105, max: 160, step: 5, value: job.zooms[it.i][2] * 100}); v.setAttribute('aria-label', 'Zoom amount')
+    v.onchange = () => edit(() => { job.zooms[it.i][2] = v.value / 100 }); p.append(v)
+  }
   if (it.row == 'sfx') {
     const s = job.sfx[it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round((s[2] ?? 1) * 100)}%`)
     Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: (s[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Sound volume')
@@ -380,14 +389,14 @@ function retype(i, k, value) {
 }
 function move(it, d, edge) {   // d in seconds of the finished clip
   const T = total(), put = t => round(toSrc(Math.min(Math.max(toOut(t) + d, 0), T)))
-  if (it.row == 'sfx') { job.sfx[it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
+  if (!it.z) { job[it.row][it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
   if (edge) {
     const min = it.row == 'caps' ? Math.max(...job.caps[it.i].lines.flatMap(l => l[2])) + .1 : it.a + .2, z = round(Math.max(put(it.z), min))
-    if (it.row == 'caps') job.caps[it.i].end = z; else job.big[it.i][1] = z
+    if (it.row == 'caps') job.caps[it.i].end = z; else job[it.row][it.i][1] = z
     return
   }
   const by = put(it.a) - it.a
-  if (it.row == 'big') { const b = job.big[it.i]; b[0] = round(b[0] + by); if (b[1] != null) b[1] = round(b[1] + by); return }
+  if (it.row != 'caps') { const b = job[it.row][it.i]; b[0] = round(b[0] + by); if (b[1] != null) b[1] = round(b[1] + by); return }
   const c = job.caps[it.i]
   c.lines.forEach(l => l[2] = l[2].map(t => round(t + by))); c.end = round(c.end + by)
   job.caps.sort((x, y) => start(x) - start(y)); sel = {row: 'caps', i: job.caps.indexOf(c)}
@@ -425,6 +434,9 @@ for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v
 $('ad').onchange = () => edit(() => { $('ad').checked ? job.ad = true : delete job.ad })
 $('addsfx').onclick = () => edit(() => { (job.sfx ||= []).push([round(toSrc(now())), $('snd').value]); sel = {row: 'sfx', i: job.sfx.length - 1} })
 $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
+$('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
+$('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
+$('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
 $('addcap').onclick = () => edit(() => {
   const a = round(toSrc(now())), c = {lines: [['w', 'NEW CAPTION', [a, round(a + .2)]]], end: round(a + 1.2)}
   job.caps.push(c); job.caps.sort((x, y) => start(x) - start(y)); sel = {row: 'caps', i: job.caps.indexOf(c)}
@@ -472,7 +484,7 @@ async function watchTemplate() {
     }
     await new Promise(ok => setTimeout(ok, 1000))
   }
-  $('newtpl').textContent = 'New template from a link'; $('newtpl').disabled = false
+  $('newtpl').textContent = 'New template'; $('newtpl').disabled = false
 }
 $('folder').onclick = () => api('/api/folder', {clip}).catch(e => say(e.message, true))
 addEventListener('keydown', e => {
@@ -494,7 +506,11 @@ addEventListener('keydown', e => {
     if (!groups[c.campaign]) { groups[c.campaign] = Object.assign(document.createElement('optgroup'), {label: c.campaign}); $('clip').append(groups[c.campaign]) }
     groups[c.campaign].append(new Option(`${c.name}: ${c.pov}`, c.clip))
   }
-  await Promise.all(['200px "Baloo2XB"', '200px "Bebas Neue"', '200px "Poppins ExtraBold"'].map(f => document.fonts.load(f)))
+  $('font').add(new Option('From template', ''))
+  await Promise.all(Object.entries(s.fonts).map(([name, f]) => {
+    if (!['Arial', 'Georgia'].includes(name)) $('font').add(Object.assign(new Option(name, name), {style: `font-family:"${name}"`}))
+    if (f.file) return new FontFace(name, `url("/font/${encodeURIComponent(f.file)}")`).load().then(x => document.fonts.add(x))
+  }))
   const want = new URLSearchParams(location.search).get('clip')
   if (list.some(c => c.clip == want)) $('clip').value = want
   await open($('clip').value)

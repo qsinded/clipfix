@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 sys.path.insert(0, SKILL)
-import pov_style, stream_style, template
+import font_info, pov_style, stream_style, template
 
 ROOT = "C:/Users/pcx/Videos/clips"
 OURS = (".fix.json", ".render.json", ".frame.json")
@@ -64,6 +64,11 @@ def check(job, original):
     for t, name, *gain in job.get("sfx", []):
         need(name in pov_style.SFX and t >= 0, f"Unknown sound: {name}")
         need(not gain or 0 <= gain[0] <= 3, "Sound volume must be between 0 and 300%")
+    for a, b, z in job.get("zooms", []):
+        need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
+    for t, name in job.get("flashes", []):
+        need(name in pov_style.FLASH and t >= 0, f"Unknown flash: {name}")
+    need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
 
 
@@ -71,6 +76,9 @@ def warnings(job, rules):
     out = []
     if len(job.get("sfx", [])) > 3:
         out.append(f"{len(job['sfx'])} sound effects. Pros use 1 to 3 per clip.")
+    at = sorted(pov_style.out_time(job["segs"], f[0]) for f in job.get("flashes", []))
+    if any(d - a < 1 for a, d in zip(at, at[3:])):
+        out.append("More than 3 flashes in one second can cause seizures. Remove some.")
     for line in rules.splitlines():
         if "#ad" in line.lower() and "nothing about" not in line.lower() and not job.get("ad"):
             out.append(f"#ad is off, and the campaign rules mention it: “{line.strip()[:160]}”")
@@ -320,15 +328,17 @@ class Handler(BaseHTTPRequestHandler):
             if at == "/api/clips":
                 return self.reply(clips())
             if at == "/api/setup":
-                return self.reply({"styles": STYLES, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()}})
+                return self.reply({"styles": STYLES, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
+                                   "fonts": {k: {"above": v["above"], "below": v["below"], "file": os.path.basename(v["file"]) if v["file"].startswith(font_info.HERE) else None}
+                                             for k, v in font_info.FONTS.items()}})
             if at == "/api/render":
                 return self.reply(render)
             if at == "/api/template":
                 return self.reply(template.making)
             if at.startswith("/sfx/") and at[5:] in pov_style.SFX:
                 return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
-            if at.startswith("/font/") and at[6:] in os.listdir(stream_style.FONTS):
-                return self.file(os.path.join(stream_style.FONTS, at[6:]))
+            if at.startswith("/font/") and at[6:] in os.listdir(font_info.HERE):
+                return self.file(os.path.join(font_info.HERE, at[6:]))
         if post and at == "/api/template":
             template.start(q["name"], q["link"], STYLES)
             return self.reply(template.making)
