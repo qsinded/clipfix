@@ -120,7 +120,7 @@ def clips():
                 continue
             try:
                 job = read(path)
-            except ValueError:
+            except (ValueError, OSError):   # one bad or locked file must not hide the others
                 continue
             if isinstance(job, dict) and {"src", "segs", "caps", "pov", "title"} <= job.keys() and os.path.isfile(os.path.join(work, job["src"])):
                 out.append({"clip": f"{camp}/work/{name}", "campaign": camp, "name": name[:-5], "pov": " ".join(job["pov"]), "at": os.path.getmtime(path),

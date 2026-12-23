@@ -1,4 +1,5 @@
 import copy, http.client, json, os, tempfile, threading, unittest
+from unittest import mock
 
 import server
 
@@ -80,6 +81,22 @@ class Frames(unittest.TestCase):
 
 
 class Http(unittest.TestCase):
+    def test_one_unreadable_file_does_not_hide_the_other_clips(self):
+        work = os.path.join(self.tmp.name, "locked", "work")
+        os.makedirs(work)
+        for n in ("good", "locked"):
+            open(os.path.join(work, n + ".mp4"), "w").close()
+            with open(os.path.join(work, n + ".json"), "w") as f:
+                json.dump({"src": n + ".mp4", "segs": [], "caps": [], "pov": ["x"], "title": "t"}, f)
+        real = server.read
+
+        def read(path):
+            if path.endswith("locked.json"):
+                raise PermissionError(path)
+            return real(path)
+        with mock.patch.object(server, "ROOT", self.tmp.name), mock.patch.object(server, "read", read):
+            self.assertEqual([c["name"] for c in server.clips() if c["campaign"] == "locked"], ["good"])
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         work = os.path.join(self.tmp.name, "camp", "work")

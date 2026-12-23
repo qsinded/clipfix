@@ -324,7 +324,7 @@ def draft(s, m, look):
         app.write(trial, job)
         app.check(app.load(trial), job)   # a clip that would not open is never added
         for f in (name + ".mp4", name + ".words.json", name + ".json"):   # the job file last: that is what makes it a clip
-            shutil.move(os.path.join(tmp, f), os.path.join(work, f))
+            shutil.copyfile(os.path.join(tmp, f), os.path.join(work, f))   # a moved file keeps the private permissions of the temporary folder
     return f"{s['campaign']}/work/{name}.json"
 
 
