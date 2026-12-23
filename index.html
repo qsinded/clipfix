@@ -93,7 +93,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
     <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button>
     <span id="picked" class="push"></span>
-    <button id="del" title="Delete key">Delete</button>
+    <button id="del" title="Delete or Backspace key">Delete</button>
   </div>
   <div id="tl"></div>
 </section>
@@ -160,7 +160,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends.</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom or color</dd>
-    <dt><kbd>Delete</kbd></dt><dd>Delete the item</dd>
+    <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
     <dt><kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Make everything bigger / smaller</dd>
     <dt><kbd>?</kbd></dt><dd>Show this list</dd>
@@ -786,7 +786,7 @@ addEventListener('keydown', e => {
   if (ruler && (e.key == 'Home' || e.key == 'End')) { e.preventDefault(); pause(); return seek(e.key == 'Home' ? 0 : total()) }
   if (e.key == '?') return $('keydlg').showModal()
   if (e.key == ' ' && !e.target.matches('button:not(.it),input')) { e.preventDefault(); toggle() }
-  else if (e.key == 'Delete') { const [kind, row, i] = (e.target.dataset?.key || '').split('.'); remove(kind == 'tl' ? {row, i: +i} : undefined) }
+  else if ((e.key == 'Delete' || e.key == 'Backspace') && !e.repeat) { const [kind, row, i] = (e.target.dataset?.key || '').split('.'); remove(kind == 'tl' ? {row, i: +i} : undefined) }
   else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }
   else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }
 })
