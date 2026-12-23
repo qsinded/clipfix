@@ -206,6 +206,13 @@ def apply(job, ids, q, heard=()):
         need(q.get("name") in app.STYLES, "Templates: " + ", ".join(app.STYLES))
         job["look"] = q["name"]
         return f"Template: {app.STYLES[q['name']]['label']}", None
+    if kind == "place":
+        y = q.get("amount", 0)
+        job.pop("cap_y", None)
+        if y:
+            need(job.get("bar", pov_style.BAR) + 100 <= y <= 1800, f"Captions go between {job.get('bar', pov_style.BAR) + 100} and 1800")
+            job["cap_y"] = round(y)
+        return "Captions moved" if y else "Captions: the template's place", None
     if kind == "font":
         need(not q.get("name") or q["name"] in FONTS, "Fonts: " + ", ".join(FONTS))
         job.pop("font", None)
@@ -227,7 +234,7 @@ def describe(job, ids):
     """The timeline as text, in seconds of the finished clip."""
     o = lambda t: pov_style.out_time(job["segs"], t)
     total = o(job["segs"][-1][1])
-    out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}.",
+    out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}. Captions at: {job.get('cap_y') or 'the place of the template'}.",
            f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']})"]
     if job.get("cam"):
         high = job.get("src_h", 1080)
@@ -260,9 +267,10 @@ trim: start, end (cuts that part out of the clip; every later time moves earlier
 bar: lines (exactly 2, at most 30 characters each)
 framing: cam ([x, y, width, height] of the streamer's camera in source pixels) and/or game_x (0-1, where the picture under it is cropped from)
 template: name. font: name, empty for the template's own
+place: amount (moves all captions: their middle in pixels from the top of the 1920 high clip; 960 is the middle, above 1500 apps cover them; 0 = the template's own place)
 delete: id""",
      "inputSchema": {"type": "object", "required": ["action", "why"], "additionalProperties": False, "properties": {
-         "action": {"enum": [*ROWS, "trim", "bar", "framing", "template", "font", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM,
+         "action": {"enum": [*ROWS, "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM,
          "cam": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "game_x": NUM,
          "lines": {"type": "array", "items": {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
              "text": TEXT, "color": {"enum": list(pov_style.KEYS), "description": "pov template only"}}}},

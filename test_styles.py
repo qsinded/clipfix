@@ -60,6 +60,16 @@ class Styles(unittest.TestCase):
         text = stream_style.build(self.job(segs=[[0, 5], [6, 10]], flashes=[[2, "white"], [5.2, "red"], [9.9, "red"]]))[0]
         self.assertEqual([l.split(",")[1:3] for l in text.splitlines() if l.startswith("Dialogue: 1")], [["0:00:02.00", "0:00:02.30"], ["0:00:08.90", "0:00:09.00"]])
 
+    def test_captions_can_be_moved(self):
+        y = lambda text, style: [float(l.split("pos(540,")[1].split(")")[0].split(",")[0]) for l in text.splitlines() if l.startswith("Dialogue: 3,") and "pos(540," in l and f",{style}," in l]
+        for big in ([], [[2]]):
+            for look in ("caps", "seam", "friends", "iboclips"):
+                at = y(stream_style.build(self.job(look=look, big=big, cap_y=700))[0], "T")
+                self.assertTrue(at and abs((min(at) + max(at)) / 2 - 700) < 200, (look, at))
+                self.assertNotEqual(at, y(stream_style.build(self.job(look=look, big=big))[0], "T"))
+        pov = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "caps": [{"lines": [["w", "one line", [1, 1.2]]], "end": 3}]}
+        self.assertEqual((y(pov_style.build(dict(pov)), "Cap"), y(pov_style.build({**pov, "cap_y": 700}), "Cap")), ([1400.0], [700.0]))
+
     def test_pov_captions_take_the_font(self):
         job = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "font": "Anton", "caps": [{"lines": [["red", "NO WAY", [1, 1.2]]], "end": 3}]}
         self.assertIn("\\fnAnton\\fs", pov_style.build(job)[0:] )

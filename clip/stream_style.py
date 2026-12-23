@@ -13,6 +13,7 @@ Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps,
   who    {"josh": {"color": "RRGGBB", "face": [file, second, [x,y,w,h]]}}; a caption with "who": "josh" gets that colour and round face
   guests [{"src": file, "at": source second in that file for start, "start": t, "end": t, "cam": [x,y,w,h]}] friends' cameras, bottom half
   sfx    1-3 only: boom on the punch, pop when a face or message appears
+  cap_y  middle of every caption, in pixels from the top (0-1920). Left out: the look decides
   zooms, flashes, font   as in pov_style.py; a zoom punches in on the camera
 Caption "shout": true = capitals and bigger. Caption "hot": true = the style's accent colour.
 """
@@ -125,6 +126,8 @@ def build(job):
                 y = top + seam - 15   # on the line between the two cameras, clear of both faces
             if style.get("on_seam"):
                 y = top + seam - (len(lines) - 1) * line_h / 2
+            if "cap_y" in job:
+                y = job["cap_y"] - (len(lines) - 1) * line_h / 2
             fs = round(size * 1.12) if c.get("shout") else size
             fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF") if c.get("hot") else style.get("color", "FFFFFF")), bgr(style.get("edge_color", "000000")))
             pop = f"\\fscx82\\fscy82\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)"

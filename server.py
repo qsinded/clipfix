@@ -69,6 +69,7 @@ def check(job, original):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
     for t, name in job.get("flashes", []):
         need(name in pov_style.FLASH and t >= 0, f"Unknown flash: {name}")
+    need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
 
@@ -77,6 +78,8 @@ def warnings(job, rules):
     out = []
     if len(job.get("sfx", [])) > 3:
         out.append(f"{len(job['sfx'])} sound effects. Pros use 1 to 3 per clip.")
+    if job.get("cap_y", 0) > 1500:
+        out.append("The captions are very low. The title and buttons of Shorts or TikTok can cover them.")
     at = sorted(pov_style.out_time(job["segs"], f[0]) for f in job.get("flashes", []))
     if any(d - a < 1 for a, d in zip(at, at[3:])):
         out.append("More than 3 flashes in one second can cause seizures. Remove some.")
@@ -178,7 +181,7 @@ def rules_of(path):
 def view(job, path):
     """What the page needs to draw the clip: the renderer's own subtitles and its crop boxes."""
     text = (pov_style.build if is_pov(job) else lambda j: stream_style.build(j)[0])(copy.deepcopy(job))
-    cam, bar = job.get("cam"), pov_style.BAR
+    cam, bar = job.get("cam"), job.get("bar", pov_style.BAR)
     gx = job.get("game_x", 0.5)
     if is_pov(job):
         gx = gx[0] if isinstance(gx, list) else gx
@@ -189,7 +192,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def reversed_crop(text):
@@ -217,7 +220,7 @@ def frame_job(job, t):
     segs = job["segs"]
     t = min(max(t, 0), sum(b - a for a, b in segs) - 0.05)
     first = max(t - 0.5, 0)
-    cut = slice_segs(segs, first, t + 0.1)
+    cut = slice_segs(segs, first, t + 0.3)   # past the moment, or a caption would already be fading out
     if job.get("big"):
         job["big"] = stream_style.windows(job)
     guests = []

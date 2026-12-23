@@ -37,6 +37,9 @@ class Rules(unittest.TestCase):
         self.bad(zooms=[[11, 12, 1]])
         self.bad(flashes=[[11, "}{"]])
         self.bad(font="Nope")
+        server.check(job(cap_y=960), job())
+        for y in (-1, 1921, "960", None, True, float("nan")):
+            self.bad(cap_y=y)
         self.assertTrue(any("seizures" in w for w in server.warnings(job(flashes=[[11 + n / 5, "white"] for n in range(4)]), "")))
         self.assertEqual(server.warnings(job(flashes=[[11 + n / 2, "white"] for n in range(4)]), ""), [])
 

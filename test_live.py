@@ -68,6 +68,7 @@ class Edits(unittest.TestCase):
         self.bad("Sounds:", "sound", start=1, name="nope")
         self.bad("exactly 2 lines", "bar", lines=[{"text": "one"}])
         self.bad("Templates:", "template", name="../x")
+        self.bad("Captions go between", "place", amount=50)
         self.bad("{ }", "bar", lines=[{"text": "{\\p1}"}, {"text": "b"}])
 
 

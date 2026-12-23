@@ -8,6 +8,7 @@ job: src, keep (optional, 1300 if the source has 3-line captions), segs [[start,
 styles: w (plain white), red, gold, blue, green
 Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off the top, stack the facecam over the gameplay (16:9 source). card/end_line/hold are optional.
 "src_h": source height if not 1080. "ad": true prints #ad in the bar, ONLY when the campaign rules ask for it.
+"bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
@@ -130,22 +131,24 @@ def align(caps, heard, segs):
 
 
 def build(job):
-    ev, segs = [], job["segs"]
+    ev, segs, top = [], job["segs"], job.get("bar", BAR)
+    k0 = top / BAR   # a smaller bar gets smaller text
+    small = lambda size: f"\\fs{round(size * k0)}" if k0 != 1 else ""
     if "words" in job:
         align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
     o = lambda t: out_time(segs, t)
     end = sum(b - a for a, b in segs)
     add = lambda layer, a, b, style, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},,0,0,0,,{text}")
-    drop = lambda y: f"\\move(540,{y - BAR},540,{y},0,280)"
-    add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {BAR - 6} 700 {BAR + 3} 300 {BAR - 5} 0 {BAR}{{\\p0}}")
+    drop = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
+    add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}{{\\p0}}")
     for k, line in enumerate(job["pov"]):
-        add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}}}{line}")
-    add(6, 0, end, "Show", f"{{{drop(284)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
-    for a, b, tags, shape in flashes(job, BAR):
+        add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}{small(64)}}}{line}")
+    add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
+    for a, b, tags, shape in flashes(job, top):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for c in job["caps"]:
         hs = [KEYS[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
-        y, t0, t1 = CAP_Y - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
+        y, t0, t1 = job.get("cap_y", CAP_Y) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
         glow = next((KEYS[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
         for (s, text, st), h in zip(c["lines"], hs):
             font, size, _, sp = KEYS[s]
@@ -191,7 +194,7 @@ def main(jobfile, out, sound_only=False):
     ass = os.path.splitext(os.path.basename(jobfile))[0] + ".ass"
     open(ass, "w", encoding="utf8").write(build(job))
     parts, f = job["segs"] + ([job["card"]] if "card" in job else []), ""
-    hold, cam = job.get("hold", 0), job.get("cam")
+    hold, cam, top = job.get("hold", 0), job.get("cam"), job.get("bar", BAR)
     fonts = fonts_here() if job.get("font") else ""
     for i, (a, b) in enumerate(parts):
         if sound_only:
@@ -202,19 +205,19 @@ def main(jobfile, out, sound_only=False):
         if cam:
             x, y, w, h = cam
             ch = round(1080 * h / w / 2) * 2
-            gh = 1920 - BAR - ch
+            gh = 1920 - top - ch
             gy, sh = job.get("game_y", 0), job.get("src_h", 1080)  # gy = rows cut off the top (game logo, HUD)
             gw = round((sh - gy) * 1080 / gh / 2) * 2
             for n, s, e, z, name in bits:
                 box = even(zoomed(cam, z)) if z > 1 else f"{w}:{h}:{x}:{y}"
                 f += (f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS,split[c{n}][g{n}];[c{n}]crop={box},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{n}];"
                       f"[g{n}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{n}];"
-                      f"[cc{n}][gg{n}]vstack,pad=1080:1920:0:{BAR}:black,setsar=1[{name}];")
+                      f"[cc{n}][gg{n}]vstack,pad=1080:1920:0:{top}:black,setsar=1[{name}];")
         keep = job.get("keep", KEEP)
         if not cam:
             for n, s, e, z, name in bits:
                 close = f",crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else f",crop=1080:{keep}:0:0"
-                view = f"{close},pad=1080:1920:0:{BAR}:black" if i < len(job["segs"]) else ""
+                view = f"{close},pad=1080:1920:0:{top}:black" if i < len(job["segs"]) else ""
                 f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{view},setsar=1[{name}];"
         if len(bits) > 1:
             f += "".join(f"[{x[4]}]" for x in bits) + f"concat=n={len(bits)}:v=1:a=0[v{i}];"
