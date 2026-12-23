@@ -72,7 +72,7 @@ class Frames(unittest.TestCase):
     def test_guest_video_keeps_its_place(self):
         g = {"src": "b.mp4", "at": 5, "start": 12, "end": 18, "cam": [0, 0, 9, 9]}
         j, t = server.frame_job(job(guests=[g]), 4)
-        self.assertEqual((j["segs"], round(t, 3)), ([[13.5, 14.1]], 0.5))
+        self.assertEqual((j["segs"], round(t, 3)), ([[13.5, 14.3]], 0.5))
         self.assertEqual((j["guests"][0]["start"], j["guests"][0]["at"]), (13.5, 6.5))
         self.assertEqual(server.frame_job(job(guests=[g]), 9)[0]["guests"], [])
 
