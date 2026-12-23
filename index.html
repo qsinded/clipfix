@@ -52,7 +52,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 #chat textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:8px;resize:none}
 #msg{min-height:2.8em;color:var(--dim);text-align:center}
 #modlg{width:min(980px,94vw);max-height:92vh}
-#moform{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:10px;align-items:end}#moform label{margin:0}
+#moform{display:grid;grid-template-columns:2fr 1fr 1fr 1fr auto;gap:10px;align-items:end}#moform label{margin:0}
 #mobar{display:flex;gap:10px;align-items:center;margin-bottom:12px}#mobar h2{margin:0;flex:1}
 #mograph{width:100%;height:110px;display:block;margin:12px 0 4px;background:#17191e;border-radius:4px}
 .mo{display:grid;grid-template-columns:32px 118px 1fr auto auto;gap:10px;align-items:center;padding:8px 6px;border-top:1px solid var(--line)}
@@ -105,9 +105,10 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <dialog id="modlg">
   <div id="mobar"><h2>Find moments in a stream or video</h2><select id="moscans" aria-label="Earlier searches"></select><button type="button" id="moclose">Close</button></div>
   <form id="moform">
-    <label>Link, or the path of a video on this PC<input id="molink" required></label>
+    <label>Link, or a video on this PC<input id="molink" required></label>
+    <label>Only this part<input id="mopart" placeholder="6:00-2:16:00" title="Optional: the time range the campaign allows"></label>
     <label>Campaign folder<input id="mocamp" list="mocamps" required></label><datalist id="mocamps"></datalist>
-    <label>Creator name (white bar)<input id="mowho" maxlength="60" required></label>
+    <label>Name on white bar<input id="mowho" maxlength="60" required></label>
     <button class="main" id="mogo">Find</button>
   </form>
   <p id="mosay" role="status">Only use videos the campaign allows you to clip.</p>
@@ -566,14 +567,14 @@ async function showScan(name) {
   $('molist').replaceChildren(...s.moments.map((m, i) => {
     const el = (tag, txt) => Object.assign(document.createElement(tag), {textContent: txt}), row = el('div', ''), mid = el('div', ''), go = el('button', 'Make this clip'), see = el(/^https?:/.test(s.link) ? 'a' : 'span', '')
     row.className = 'mo'; mid.append(el('p', m.title), el('p', m.why)); go.disabled = finding
-    if (see.tagName == 'A') { const u = new URL(s.link); u.searchParams.set('t', Math.floor(m.start) + 's'); Object.assign(see, {href: u, target: '_blank', rel: 'noreferrer', textContent: 'Watch'}) }
+    if (see.tagName == 'A') { const u = new URL(s.link); const t = Math.floor(m.start); u.searchParams.set('t', `${Math.floor(t / 3600)}h${Math.floor(t / 60) % 60}m${t % 60}s`); Object.assign(see, {href: u, target: '_blank', rel: 'noreferrer', textContent: 'Watch'}) }
     go.onclick = () => ask({scan: name, n: i, look: $('look').value || 'seam'})
     row.append(el('b', i + 1), el('span', `${clock(m.start)} to ${clock(m.end)}`), mid, see, go)
     return row
   }))
 }
 async function ask(what) { try { await api('/api/moments', what); watchMoments() } catch (e) { mosay(e.message, true) } }
-$('moform').onsubmit = e => { e.preventDefault(); ask({link: $('molink').value, campaign: $('mocamp').value, creator: $('mowho').value}) }
+$('moform').onsubmit = e => { e.preventDefault(); ask({link: $('molink').value, campaign: $('mocamp').value, part: $('mopart').value, creator: $('mowho').value}) }
 async function watchMoments() {
   finding = true
   const still = on => { $('mogo').disabled = on; document.querySelectorAll('.mo button').forEach(b => b.disabled = on) }

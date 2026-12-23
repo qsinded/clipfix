@@ -14,8 +14,14 @@ def drafted(**more):
 
 class Pure(unittest.TestCase):
     def test_picks_are_held_to_the_video_best_first(self):
-        got = moments.clean([found(-5, 20, 6), found(10, 40, 9), found(50, 52), found(90, 130, 7), found(100, 300)], 120)
+        got = moments.clean([found(-5, 20, 6), found(10, 40, 9), found(50, 52), found(90, 130, 7), found(100, 300)], 5, 120)
         self.assertEqual([(m["start"], m["end"]) for m in got], [(10, 40), (90, 120)])
+
+    def test_the_allowed_part(self):
+        self.assertEqual([moments.part_of(t) for t in ("", "6:00-2:16:00", " 4:42:00 - END ")], [(0, None), (360, 8160), (16920, None)])
+        for bad in ("abc", "5:00", "10:00-5:00"):
+            with self.assertRaises(ValueError):
+                moments.part_of(bad)
 
     def test_windows_that_touch_become_one(self):
         self.assertEqual(moments.merge([[50, 90], [0, 40], [30, 60], [200, 210]]), [[0, 90], [200, 210]])
@@ -72,7 +78,7 @@ class Files(unittest.TestCase):
         s = {"title": "T", "moments": [found(1, 20)], "campaign": "Camp One"}
         with mock.patch.object(moments, "scan", return_value=s) as scan:
             moments.find("https://youtu.be/x", "camp one", " Asta  Bush ").join()
-            self.assertEqual(scan.call_args[0], ("https://youtu.be/x", "Camp One", "Asta Bush"))
+            self.assertEqual(scan.call_args[0], ("https://youtu.be/x", "Camp One", "Asta Bush", 0, None))
         self.assertEqual(moments.doing["state"], "done", moments.doing)
         self.assertEqual(moments.get(moments.doing["scan"]), s)
         self.assertEqual(moments.scans()[0]["title"], "T")
