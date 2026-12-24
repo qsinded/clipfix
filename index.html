@@ -37,6 +37,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
 #tl{position:relative;margin-left:86px;touch-action:none;user-select:none}
 .wave{position:absolute;left:0;width:100%;height:40px;padding:0;border:1px solid transparent;border-radius:4px;background:none}.wave canvas{display:block;width:100%;height:100%}.wave.sel{border-color:var(--go)}.film{position:absolute;left:0;width:100%;height:40px;border-radius:4px}.it.tall{height:38px;line-height:14px;text-shadow:0 0 3px #000}
+#menu{position:fixed;margin:0;inset:auto;padding:4px;background:#23262d;color:inherit;border:1px solid #444a55;border-radius:6px;box-shadow:0 6px 24px #000a}#menu button{display:block;width:100%;text-align:left;background:none;border-color:transparent;margin:0}#menu button:enabled:is(:hover,:focus){background:#3a404b}#menu hr{border:0;border-top:1px solid #444a55;margin:4px 0}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -166,6 +167,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <p id="setsay" role="status"></p>
   <form method="dialog"><button class="main">Close</button></form>
 </dialog>
+<div id="menu" popover role="menu" aria-label="Edit at the yellow line"></div>
 <dialog id="keydlg" aria-labelledby="keyh"><h2 id="keyh">Keyboard shortcuts</h2>
   <dl>
     <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
@@ -173,6 +175,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends. On a piece of video: change where it starts.</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom, speed or color</dd>
+    <dt>Right click on the timeline</dt><dd>Split, cut off, delete or add something at that moment</dd>
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
     <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound or song</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
@@ -444,11 +447,17 @@ function grey() {   // like grey() in the renderer
   }
   ctx.fillStyle = corners; ctx.fillRect(0, 0, 1080, 1920)
 }
+let shown = null   // the video whose picture is on the canvas
 function paint() {
   requestAnimationFrame(paint)
   if (!seen) return
   const o = now(), t = toSrc(o)
   if (playing) follow(o)
+  $('head').style.left = o / total() * 100 + '%'
+  const time = `${fmt(o)} / ${fmt(total())}`
+  if ($('clock').textContent != time) { $('clock').textContent = time; Object.assign($('ruler'), {ariaValueNow: o.toFixed(1), ariaValueText: fmt(o)}) }
+  if (video.readyState > 1) shown = video.src
+  else if (shown == video.src) return   // still looking for the frame: the last picture stays instead of black
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1080, 1920)
   const inside = r => t >= r[0] && t < (r[1] ?? Infinity), big = !isPov() && (job.big || []).some(inside)
   const zoom = job.zooms?.find(inside)?.[2] || 1, near = ([x, y, w, h]) => [x + w * (1 - 1 / zoom) / 2, y + h * (1 - 1 / zoom) / 2, w / zoom, h / zoom]
@@ -477,9 +486,6 @@ function paint() {
   }
   if (job.bw?.some(inside)) grey()
   drawSubs(o)
-  $('head').style.left = o / total() * 100 + '%'
-  const time = `${fmt(o)} / ${fmt(total())}`
-  if ($('clock').textContent != time) { $('clock').textContent = time; Object.assign($('ruler'), {ariaValueNow: o.toFixed(1), ariaValueText: fmt(o)}) }
   if ($('play').textContent != (playing ? 'Pause' : 'Play')) $('play').textContent = playing ? 'Pause' : 'Play'
   document.querySelectorAll('#caps .row').forEach((r, i) => { const c = job.caps[i]; r.classList.toggle('now', !!c && t >= start(c) && t < c.end) })
 }
@@ -514,10 +520,13 @@ function sing(o) {
 }
 const now = () => playing && !video.seeking ? Math.min(toOutIn(seg, video.currentTime), total()) : held
 const toOutIn = (i, t) => toOut(Math.max(t, job.segs[i][0]))
+let want = null   // where to go once the frame being looked for is there: asking again before that would never show one
+function jump(t) { if (video.seeking) want = t; else { want = null; video.currentTime = t } }
+video.addEventListener('seeked', () => { const t = want; want = null; if (t != null && Math.abs(t - video.currentTime) > .01) video.currentTime = t })
 function seek(o) {
   held = Math.min(Math.max(o, 0), total() - .02); hush()
   const t = toSrc(held); seg = Math.max(job.segs.findIndex(([a, b]) => t >= a && t <= b), 0)
-  video.currentTime = t; $('exact').hidden = true
+  jump(t); $('exact').hidden = true
 }
 function follow(o) {
   if (video.seeking) return
@@ -605,9 +614,12 @@ function cutAt(i, d, edge) {   // where an end of a piece lands in the footage w
   if (edge == 'from') return round(Math.max(Math.min(d > 0 ? toSrc(toOut(a) + d) : a + d * rateAt(a), b - .2), Math.min(low, a)))
   return round(Math.min(Math.max(d < 0 ? toSrc(toOut(b) + d) : b + d * rateAt(b - .001), a + .2), high))
 }
-async function pull(i, d, edge) {
+function pull(i, d, edge) {
   const at = cutAt(i, d, edge), k = edge == 'from' ? 0 : 1
   if (at == job.segs[i][k]) return say(d > 0 == !k ? 'A piece of video lasts at least 0.2 seconds' : 'There is no more footage on this side', true)
+  return cutTo(i, k, at)
+}
+async function cutTo(i, k, at) {   // k: 0 moves the start of the piece, 1 its end
   const done = edit(() => recut(job.segs.map((s, n) => n != i ? s : k ? [s[0], at] : [at, s[1]])))
   seek(k ? toOut(at) - .05 : toOut(at)); await done
 }
@@ -833,7 +845,7 @@ function grab(ev, it, e) {
   let d = 0
   if (it.row == 'segs') { if (!edge) return; pause() }   // a piece keeps its place, only its ends move
   e.setPointerCapture(ev.pointerId)
-  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px'; if (it.row == 'segs' && !video.seeking) video.currentTime = cutAt(it.i, d / px * total(), edge) }
+  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px'; if (it.row == 'segs') jump(cutAt(it.i, d / px * total(), edge)) }
   e.onpointercancel = () => { e.onpointermove = null; draw(); if (it.row == 'segs') seek(held) }
   e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; if (it.row == 'segs') { if (!busy()) pull(it.i, d / px * total(), edge) } else edit(() => move(it, d / px * total(), edge)); draw() }
 }
@@ -850,8 +862,41 @@ function remove({row, i} = sel || {}) {
   edit(() => job[row].splice(i, 1))
 }
 
+// ---- right click on the timeline
+$('tl').addEventListener('contextmenu', e => {
+  e.preventDefault()
+  if (busy()) return
+  const box = $('tl').getBoundingClientRect(), item = e.target.closest('.it'), px = box.width / total()
+  let [, row, i] = item?.dataset.key.split('.') || []
+  pause()
+  if (e.button == 2 && Math.abs(e.clientX - box.left - now() * px) > 8) seek((e.clientX - box.left) / px)   // next to the yellow line: the moment picked before stays
+  sel = row ? {row, i: +i} : e.target.closest('.wave') ? {row: 'voice', i: 0} : null; draw()
+  const t = round(toSrc(now())), cut = row == 'segs' && job.segs[+i], inside = cut && t > cut[0] + .2 && t < cut[1] - .2, sound = row == 'sfx' || row == 'music'
+  const list = [
+    ...(cut ? [['Split here', split, inside], ['Cut off this piece’s start', () => cutTo(+i, 0, t), inside], ['Cut off this piece’s end', () => cutTo(+i, 1, t), inside], ['Delete this piece', () => remove(), job.segs.length > 1]] : []),
+    ...(sound ? [['Split here', split, true]] : []), ...(row && !cut ? [['Delete', () => remove(), true]] : []), null,
+    ...[['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
+  $('menu').replaceChildren(...list.map(x => {
+    if (!x) return document.createElement('hr')
+    const b = document.createElement('button'); b.textContent = x[0]; b.disabled = !x[2]; b.setAttribute('role', 'menuitem')
+    b.onclick = () => { $('menu').hidePopover(); x[1]() }
+    return b
+  }))
+  if (!row) $('menu').querySelector('hr').remove()
+  $('menu').showPopover()
+  const at = e.button == 2 ? [e.clientX, e.clientY] : [(item || $('tl')).getBoundingClientRect().left + 20, (item || $('tl')).getBoundingClientRect().bottom]
+  $('menu').style.left = Math.min(at[0], innerWidth - $('menu').offsetWidth - 8) + 'px'; $('menu').style.top = Math.max(Math.min(at[1], innerHeight - $('menu').offsetHeight - 8), 8) + 'px'
+  $('menu').querySelector('button:enabled').focus()
+})
+$('menu').onkeydown = e => {
+  const all = [...$('menu').querySelectorAll('button:enabled')], d = {ArrowDown: 1, ArrowUp: -1}[e.key]
+  if (d) { e.preventDefault(); all.at((all.indexOf(document.activeElement) + d) % all.length).focus() }
+  e.stopPropagation()   // the timeline's own keys rest while the menu is open
+}
+
 // ---- buttons
 $('tl').addEventListener('pointerdown', e => {
+  if (e.button) return
   if (e.target.closest('.it')) return
   const go = m => { pause(); const r = $('tl').getBoundingClientRect(); seek((m.clientX - r.left) / r.width * total()) }
   go(e); const stop = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', stop) }
