@@ -14,6 +14,7 @@ Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional 
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
 Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
 "voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper).
+"vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
 """
@@ -209,6 +210,13 @@ def bar_of(job):
     return 0 if job.get("no_bar") else job.get("bar", BAR)
 
 
+def move_of(job):
+    """How far down the picture is moved: whole even pixels, and at least 200 rows of it stay on the screen."""
+    top = bar_of(job)
+    keep = job.get("keep", KEEP) if top else 1920
+    return 0 if job.get("cam") else round(min(max(job.get("vid_y", 0), 200 - keep), 1720 - top) / 2) * 2
+
+
 def own_sound(job):
     return f",volume={job['voice']}" if "voice" in job else ""
 
@@ -263,9 +271,12 @@ def main(jobfile, out, sound_only=False):
         keep = job.get("keep", KEEP) if top else 1920
         whole = "" if top else ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"   # no bar: the picture fills the screen
         if not cam:
+            move = move_of(job)
+            up, down = max(-move, 0), max(move, 0)
+            shift = f",crop=1080:{min(keep - up, 1920 - top - down)}:0:{up}" if move else ""
             for n, s, e, z, name in bits:
                 close = f"{whole},crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else whole or f",crop=1080:{keep}:0:0"
-                view = f"{close},pad=1080:1920:0:{top}:black" if i < len(job["segs"]) else ""
+                view = f"{close}{shift},pad=1080:1920:0:{top + down}:black" if i < len(job["segs"]) else ""
                 f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{view},setsar=1[{name}];"
         if len(bits) > 1:
             f += "".join(f"[{x[4]}]" for x in bits) + f"concat=n={len(bits)}:v=1:a=0[v{i}];"

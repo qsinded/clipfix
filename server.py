@@ -109,6 +109,7 @@ def check(job, original):
         need(90 <= m[2] <= 990 and 90 <= m[3] <= 1830, "The circle must be on the screen")
     need("voice" not in job or type(job["voice"]) in (int, float) and 0 <= job["voice"] <= 1, "The video's own sound must be between 0 and 100%")
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
+    need("vid_y" not in job or type(job["vid_y"]) in (int, float) and -1920 <= job["vid_y"] <= 1920, "The video must stay on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
 
@@ -237,7 +238,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP) if bar else 1920, "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP) if bar else 1920, "vid_y": pov_style.move_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def reversed_crop(text):

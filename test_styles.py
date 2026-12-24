@@ -91,6 +91,12 @@ class Styles(unittest.TestCase):
         pov = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "caps": [{"lines": [["w", "one line", [1, 1.2]]], "end": 3}]}
         self.assertEqual((y(pov_style.build(dict(pov)), "Cap"), y(pov_style.build({**pov, "cap_y": 700}), "Cap")), ([1400.0], [700.0]))
 
+    def test_picture_can_be_moved_but_not_off_the_screen(self):
+        move = lambda **j: pov_style.move_of(j)
+        self.assertEqual((move(), move(vid_y=-301), move(vid_y=100, cam=[0, 0, 4, 3])), (0, -300, 0))
+        self.assertEqual((move(vid_y=-1900), move(vid_y=1900)), (-1190, 1390))
+        self.assertEqual((move(vid_y=-1900, no_bar=True), move(vid_y=1900, no_bar=True)), (-1720, 1720))
+
     def test_pov_captions_take_the_font(self):
         job = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "font": "Anton", "caps": [{"lines": [["red", "NO WAY", [1, 1.2]]], "end": 3}]}
         self.assertIn("\\fnAnton\\fs", pov_style.build(job)[0:] )

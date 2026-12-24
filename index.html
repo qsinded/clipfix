@@ -111,6 +111,8 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <label class="tick"><input type="checkbox" id="ad"> Show #ad (only if the campaign asks)</label></div>
   <h2>Look</h2>
   <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><details><summary>What this template does</summary><div id="tpl"></div></details>
+  <div id="vidrow"><h2>Video</h2>
+  <div class="pick" id="vidplace" role="group" aria-label="Where the video is"><button data-by="-40">Higher</button><button data-by="40">Lower</button><button data-by="">Original place</button><span>or drag it up and down in the preview</span></div></div>
   <h2>Captions</h2>
   <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>or drag them up and down in the preview</span></div>
   <div id="caps"></div>
@@ -372,13 +374,36 @@ function dragMark(ev, i) {
   }
   s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
 }
+// ---- where the video is: moved up or down as a whole. Clips with a facecam fill the screen, so theirs stays
+let vidDrag = 0
+const fitVid = y => 2 * Math.round(Math.min(Math.max(y, 200 - seen.keep), 1720 - seen.bar) / 2)   // same limits as move_of() in the renderer
+function vidUnder(ev) { const y = at(ev)[1], top = seen.bar + seen.vid_y; return !job.cam && y > Math.max(top, seen.bar) && y < top + seen.keep }
+const moveVid = y => edit(() => { fitVid(y) ? job.vid_y = fitVid(y) : delete job.vid_y })
+function dragVid(ev) {
+  const s = $('screen'), y0 = at(ev)[1], from = seen.vid_y
+  held = now(); pause(); s.setPointerCapture(ev.pointerId)
+  const move = m => {
+    const d = at(m)[1] - y0
+    if (Math.abs(d) < 8 && !vidDrag) return   // a click
+    $('exact').hidden = true
+    vidDrag = (Math.abs(from + d) < 15 ? 0 : fitVid(from + d)) - from   // snaps to its original place
+  }
+  const stop = async e => {
+    s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', stop)
+    if (e.type == 'pointerup' && vidDrag) await moveVid(from + vidDrag)
+    vidDrag = 0
+  }
+  s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
+}
+$('vidplace').onclick = e => { const by = e.target.dataset.by; if (by != null) moveVid(by ? seen.vid_y + +by : 0) }
 const spots = {high: () => fitCaps(0), middle: () => fitCaps(960), low: () => fitCaps(1420)}
 $('place').onclick = e => { const to = e.target.dataset.to; if (to != null) edit(() => { to ? job.cap_y = spots[to]() : delete job.cap_y }) }
-$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && capsUnder(e) ? 'ns-resize' : ''
+$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && capsUnder(e) ? 'ns-resize' : seen && vidUnder(e) ? 'grab' : ''
 $('screen').onpointerdown = ev => {
   const m = !ev.button && seen && !busy() ? markUnder(ev) : -1
   if (m >= 0) return dragMark(ev, m)
   const c = !ev.button && seen && !capDrag && capsUnder(ev), s = $('screen')
+  if (!c && !ev.button && seen && !capDrag && !vidDrag && vidUnder(ev) && !busy()) return dragVid(ev)
   if (!c || busy()) return
   held = now(); pause(); s.setPointerCapture(ev.pointerId)
   const move = m => { $('exact').hidden = true; const d = (m.clientY - ev.clientY) / c.scale; capDrag = Math.abs(d) < 8 ? 0 : fitCaps(c.mid + d) - c.mid }
@@ -410,7 +435,11 @@ function paint() {
     const gh = 1920 - bar - box.h, gw = (sh - gy) * 1080 / gh
     pic(video, near(box.cam), 0, bar, 1080, box.h)
     pic(video, [(video.videoWidth - gw) * box.gx, gy, gw, sh - gy], 0, bar + box.h, 1080, gh)
-  } else pic(video, near(bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920)), 0, bar, 1080, seen.keep)
+  } else {
+    ctx.save(); ctx.beginPath(); ctx.rect(0, bar, 1080, 1920); ctx.clip()   // moved up, it goes behind the white bar
+    pic(video, near(bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920)), 0, bar + seen.vid_y + vidDrag, 1080, seen.keep)
+    ctx.restore()
+  }
   if (!isPov()) {
     const live = (job.guests || []).filter(g => t >= g.start && t < g.end)
     live.forEach((g, i) => { const w = 1080 / live.length, y = bar + box.h; pic(side(g.src, g.at + o - toOut(g.start), 'g' + job.guests.indexOf(g)), fit(g.cam, w, 1920 - y), i * w, y, w, 1920 - y) })
@@ -547,6 +576,7 @@ function draw() {
     end.append(cross(kind, i, s[1])); row.append(t, el('div', '', {padding: '6px 0'}, s[1].replace(/\.mp3$/, '')), end)
     return row
   }))
+  $('vidrow').hidden = !!job.cam
   for (const b of $('place').children) if (b.dataset.to != null) { const on = b.dataset.to ? job.cap_y == spots[b.dataset.to]() : job.cap_y == null; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) }
   $('caps').replaceChildren(...job.caps.map((c, i) => {
     const row = el('div', 'row' + (sel?.row == 'caps' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(start(c)))), mid = el('div', '', {}), end = el('div', '', {})
