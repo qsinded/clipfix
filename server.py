@@ -189,7 +189,7 @@ def load(path, fresh=False):
 
 def fit_pov(job):
     """The POV style draws every line as it is, so long lines from the other styles are split."""
-    if is_pov(job):
+    if is_pov(job) and "picture" not in STYLES[job.get("look", "pov")]:   # those keep their two long lines
         for c in job["caps"]:
             lines = []
             for style, text, times in c["lines"]:

@@ -59,6 +59,15 @@ class Pure(unittest.TestCase):
         self.assertEqual(size("iboclips"), (240, None))   # this template has camera sizes of its own
         self.assertEqual(size("pov"), (None, None))
 
+    def test_a_picture_template_keeps_its_hook_on_the_picture(self):
+        keys = {k: ["Arial", 66, "101010", 0] for k in server.pov_style.KEYS}
+        with mock.patch.dict(server.STYLES, show={"label": "Show", "keys": keys, "picture": 1080}), mock.patch.dict(server.pov_style.KEYED, show=keys):
+            j = moments.to_job(drafted(bar=["Bro really took the money", "in front of everyone"], cam=[0, 0, 0, 0]), "a.mp4", "A", "show", (1080, 1920), 36, "w")
+            moments.hook_on_picture(j)
+            server.check(j, j)
+            self.assertEqual((server.pov_style.bar_of(j), "words" in j, j["caps"][0]["end"]), (0, False, j["segs"][0][1]))
+            self.assertEqual([l[1] for l in server.fit_pov(j)["caps"][0]["lines"]], j["pov"])
+
     def test_house_rules_come_from_the_sheet_and_may_be_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             sheet = os.path.join(tmp, "s.md")

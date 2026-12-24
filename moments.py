@@ -292,6 +292,15 @@ def open_at(link, first, last, folder):
         return glob.glob(os.path.join(folder, "raw.*")), ()
 
 
+def hook_on_picture(job):
+    """For templates with "picture": no white bar and no captions, its two lines stay on the middle of the picture for the whole clip."""
+    a, b = job["segs"][0]
+    lines = [["w", l, [a] * len(l.split())] for l in job["pov"] if l]
+    job.update(no_bar=True, cap_y=960, caps=[{"end": b, "lines": lines}])
+    for k in ("words", "bar", "keep"):
+        job.pop(k, None)
+
+
 def draft(s, m, look, plain=None):
     """Download the moment, hear its words, let Claude lay it out, and save it as a new clip. Returns its name in the clip list.
     plain = {"bar": [line, line], "x": 0-1, "talk": whether somebody speaks, "top": rows to cut off}: no facecam, so a wide picture is cropped to fill the screen there and no layout is needed."""
@@ -310,7 +319,10 @@ def draft(s, m, look, plain=None):
         sources, seek = open_at(s["link"], first, last, tmp)
         probe = json.loads(tool("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", sources[0], why="The moment could not be read").stdout)["streams"][0]
         width, height = probe["width"], probe["height"]
-        if height > width:
+        picture = app.STYLES.get(look, {}).get("picture")   # height of the picture on a black screen
+        if picture and width > height:
+            size, shape = (1080, 1920), f"scale=1080:{picture}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{picture}:(iw-1080)*{plain['x'] if plain else 0.5},pad=1080:1920:-1:-1"
+        elif height > width:
             size, shape = (1080, 1920), "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
         elif plain:
             size, shape = (1080, 1680), f"crop=iw:ih-{plain['top']}:0:{plain['top']},scale=1080:1680:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1680:(iw-1080)*{plain['x']}"
@@ -348,6 +360,8 @@ def draft(s, m, look, plain=None):
             job.update(bar=240, keep=1680)
             if not words:
                 del job["words"]
+        if picture:
+            hook_on_picture(job)
         with open(os.path.join(tmp, name + ".words.json"), "w", encoding="utf8") as f:
             json.dump({"segments": [{"start": a, "end": b, "text": w, "words": [{"start": a, "end": b, "word": w}]} for a, b, w in words]}, f, ensure_ascii=False)
         trial = os.path.join(tmp, name + ".json")
