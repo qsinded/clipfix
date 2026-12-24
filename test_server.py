@@ -77,6 +77,9 @@ class Rules(unittest.TestCase):
 
     def test_zooms_flashes_and_font(self):
         server.check(job(zooms=[[11, 12, 1.2]], flashes=[[11, "red"]], font="Anton"), job())
+        server.check(job(zooms=[[11, 12, 1.2, 0.5, 1]]), job())
+        for aim in ([0.5], [0.5, 1.1], [-0.1, 0], ["a", 0]):
+            self.bad(zooms=[[11, 12, 1.2, *aim]])
         self.bad(zooms=[[12, 11, 1.2]])
         self.bad(zooms=[[11, 12, 1]])
         self.bad(flashes=[[11, "}{"]])

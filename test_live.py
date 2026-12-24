@@ -39,6 +39,12 @@ class Edits(unittest.TestCase):
         self.do("flash", start=10, name="red")
         self.assertEqual((self.job["sfx"][1][0], self.job["zooms"], self.job["flashes"]), (32, [[19, 31, 1.3]], [[30, "red"]]))
 
+    def test_changing_a_zoom_keeps_what_it_is_aimed_at(self):
+        self.do("zoom", start=9, end=11, amount=1.3)
+        self.job["zooms"][0] += [0.5, 1]
+        self.do("zoom", id=self.ids["zooms"][0], amount=1.5)
+        self.assertEqual(self.job["zooms"], [[19, 31, 1.5, 0.5, 1]])
+
     def test_slow_motion(self):
         self.do("tempo", start=4, end=5, amount=0.25)            # source 14-15 now takes 4 s
         self.assertEqual(self.job["speed"], [[14, 15, 0.25]])

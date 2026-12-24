@@ -188,6 +188,27 @@ class Styles(unittest.TestCase):
             self.assertEqual([xs(build(self.job(caps=two, **m))) for m in ({}, {"cap_x": 300})], [{"540", "700"}, {"300", "700"}])
         self.assertEqual([pov_style.slide_of(j) for j in ({}, {"vid_x": 101}, {"vid_x": -2000}, {"vid_x": 100, "cam": [0, 0, 4, 3]})], [0, 100, -880, 0])
 
+    def test_a_zoom_fills_the_screen_and_shows_the_part_it_is_aimed_at(self):
+        at = lambda *zoom, **more: [round(n) for n in pov_style.close_up({"look": "pov", "no_bar": True, **more}, [0, 1, *zoom])]
+        self.assertEqual(at(1.5), [-270, -480])   # the middle, as always
+        self.assertEqual(at(1.5, 0.5, 1), [-270, -960])   # the bottom edge of the video on the bottom edge of the screen
+        self.assertEqual(at(1.1, vid_x=400, vid_y=-400), [0, -192])   # a moved video leaves no black beside a zoom
+        self.assertEqual(at(1.1, 0, 0, vid_x=400), [0, 0])
+        self.assertEqual(at(1.5, 0, 1, no_bar=None, bar=240, keep=1680), [0, -600])
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=1080x1920:r=24:d=4", "-f", "lavfi", "-i", "sine=d=4", "-vf", "drawbox=y=1820:h=100:color=red:t=fill", "-pix_fmt", "yuv420p", "-preset", "ultrafast", f"{tmp}/a.mp4"], check=True)
+            j = {"src": "a.mp4", "look": "pov", "no_bar": True, "pov": "", "segs": [[0, 4]], "caps": [], "vid_x": 100, "vid_y": -60, "zooms": [[1, 2, 1.5, 0.5, 1], [2, 3, 1.15]]}
+            with open(f"{tmp}/a.json", "w") as f:
+                json.dump(j, f)
+            subprocess.run([sys.executable, os.path.join(SKILL, "pov_style.py"), f"{tmp}/a.json", f"{tmp}/o.mp4"], check=True)
+            def seen(t):
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", f"{tmp}/o.mp4", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+                self.assertEqual(len(raw), 1080 * 1920 * 3)
+                return ["black" if max(p) < 60 else "red" if p[1] < 90 else "white" for p in (raw[(y * 1080 + x) * 3:][:3] for x, y in ((4, 900), (1075, 900), (540, 4), (540, 1780), (540, 1915)))]
+            self.assertEqual(seen(0.5), ["black", "white", "white", "red", "black"])   # moved: black where it was
+            self.assertEqual(seen(1.5), ["white", "white", "white", "red", "red"])
+            self.assertNotIn("black", seen(2.5))
+
     def test_speed_is_rendered(self):
         run = subprocess.run
         with tempfile.TemporaryDirectory() as tmp:

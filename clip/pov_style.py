@@ -12,7 +12,7 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 "no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
-Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
+Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"; two more numbers, 0-1 across and 0-1 down, aim it: [start, end, 1.2, 0.5, 1] shows the bottom middle). Flashes: "flashes": [[t, "white"], [t, "red"]].
 Black and white: "bw": [[start, end]] takes the colour out of the picture there; bar, captions and flashes keep theirs.
 Slow motion and fast parts: "speed": [[start, end, 0.33]] plays that part at that speed (0.33 = 3 times slower, 2 = twice as fast). Everything after it
 moves along, because all other times are seconds of the source too. In slow motion the video's own sound sinks away.
@@ -309,6 +309,14 @@ def move_of(job):
     return 0 if job.get("cam") else round(min(max(job.get("vid_y", 0), 200 - keep), 1720 - top) / 2) * 2
 
 
+def close_up(job, zoom):
+    """Where the left top corner of the whole picture is on the screen during a zoom. It always fills the screen when it is big enough."""
+    top, z = bar_of(job), zoom[2]
+    room, w, h = 1920 - top, 1080 * z, keep_of(job) * z
+    left, up = ((1080 - w) * zoom[3], (room - h) * zoom[4]) if len(zoom) > 4 else (slide_of(job) + (1080 - w) / 2, move_of(job) + (keep_of(job) - h) / 2)
+    return min(max(left, 1080 - w), 0), top + min(max(up, min(0, room - h)), max(0, room - h))
+
+
 def grey(job):
     """Filters that make the picture black and white, with strong contrast and dark corners, during "bw"."""
     segs, on = play(job), []
@@ -390,8 +398,13 @@ def main(jobfile, out, sound_only=False):
             up, down, slide = max(-move, 0), max(move, 0), slide_of(job)
             shift = f",crop={1080 - abs(slide)}:{min(keep - up, 1920 - top - down)}:{max(-slide, 0)}:{up}" if move or slide or keep > 1920 - top else ""
             for n, s, e, z, name in bits:
-                close = f"{whole},crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else whole or f",crop=1080:{keep}:0:0"
-                view = f"{close}{shift},pad=1080:1920:{max(slide, 0)}:{top + down}:black" if i < len(job["segs"]) else ""
+                if z > 1:
+                    x, y = close_up(job, next(q for q in job["zooms"] if q[0] <= s < q[1]))
+                    low, cy = max(y, top), max(top - y, 0) / z   # low: where it starts on the screen
+                    high = round(min(y + keep * z, 1920) - low)
+                    view = f"{whole},crop={even([-x / z, cy, 1080 / z, high / z])},scale=1080:{high // 2 * 2}:flags=lanczos,pad=1080:1920:0:{round(low)}:black"
+                else:
+                    view = f"{whole or f',crop=1080:{keep}:0:0'}{shift},pad=1080:1920:{max(slide, 0)}:{top + down}:black" if i < len(job["segs"]) else ""
                 f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{pace(s, e)}{view},setsar=1[{name}];"
         if len(bits) > 1:
             f += "".join(f"[{x[4]}]" for x in bits) + f"concat=n={len(bits)}:v=1:a=0[v{i}];"

@@ -434,7 +434,31 @@ function dragMark(ev, i) {
 let vidDrag = 0, vidSide = 0
 const fitSide = x => 2 * Math.round(Math.min(Math.max(x, -880), 880) / 2)   // same limits as slide_of() in the renderer
 const fitVid = y => 2 * Math.round(Math.min(Math.max(y, 200 - seen.keep), 1720 - seen.bar) / 2)   // same limits as move_of() in the renderer
-function vidUnder(ev) { const [x, y] = at(ev), top = seen.bar + seen.vid_y; return !job.cam && x > seen.vid_x && x < seen.vid_x + 1080 && y > Math.max(top, seen.bar) && y < top + seen.keep }
+function vidUnder(ev) { const [x, y] = at(ev), top = seen.bar + seen.vid_y; if (zoomNow() >= 0) return y > seen.bar; return !job.cam && x > seen.vid_x && x < seen.vid_x + 1080 && y > Math.max(top, seen.bar) && y < top + seen.keep }
+const zoomNow = () => { const t = toSrc(now()); return job.cam ? -1 : (job.zooms || []).findIndex(z => t >= z[0] && t < z[1]) }
+let aim = null   // where the zoom under the yellow line is being dragged to
+function closeUp(z) {   // [left, top, width, height] of the whole picture on the screen; same as close_up() in the renderer
+  const w = 1080 * z[2], h = seen.keep * z[2], room = 1920 - seen.bar, [fx, fy] = aim || z.slice(3)
+  const left = fx == null ? seen.vid_x + (1080 - w) / 2 : (1080 - w) * fx, up = fx == null ? seen.vid_y + (seen.keep - h) / 2 : (room - h) * fy
+  return [Math.min(Math.max(left, 1080 - w), 0), seen.bar + Math.min(Math.max(up, Math.min(0, room - h)), Math.max(0, room - h)), w, h]
+}
+function dragZoom(ev, i) {
+  const s = $('screen'), [x0, y0] = at(ev), room = 1920 - seen.bar, to = v => round(Math.min(Math.max(v, 0), 1))
+  held = now(); pause(); s.setPointerCapture(ev.pointerId); sel = {row: 'zooms', i}; draw(); openTab('effects')
+  const [left, top, w, h] = closeUp(job.zooms[i])
+  const move = m => {
+    const [x, y] = at(m)
+    if (!aim && Math.hypot(x - x0, y - y0) < 8) return   // a click
+    $('exact').hidden = true
+    aim = [to((left + x - x0) / (1080 - w)), Math.abs(room - h) < 1 ? .5 : to((top - seen.bar + y - y0) / (room - h))]
+  }
+  const stop = async e => {
+    s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', stop)
+    if (e.type == 'pointerup' && aim) await edit(() => { job.zooms[i].splice(3, 2, ...aim) })
+    aim = null
+  }
+  s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
+}
 const moveVid = (y, x = seen.vid_x) => edit(() => { fitVid(y) ? job.vid_y = fitVid(y) : delete job.vid_y; fitSide(x) ? job.vid_x = fitSide(x) : delete job.vid_x })
 function dragVid(ev) {
   const s = $('screen'), [x0, y0] = at(ev), from = seen.vid_y, fromX = seen.vid_x
@@ -506,10 +530,10 @@ $('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e)
 $('screen').onpointerdown = ev => {
   const m = !ev.button && seen && !busy() ? markUnder(ev) : -1
   if (m >= 0) return dragMark(ev, m)
-  if (ev.button || !seen || capDrag || capSide || vidDrag || vidSide || mediaDrag || busy()) return
+  if (ev.button || !seen || capDrag || capSide || vidDrag || vidSide || mediaDrag || aim || busy()) return
   const mine = mediaUnder(ev, true), c = !mine && capsUnder(ev), s = $('screen'), other = mine || !c && mediaUnder(ev)
   if (other) return dragMedia(ev, other)
-  if (!c) return vidUnder(ev) ? dragVid(ev) : undefined
+  if (!c) { const z = zoomNow(); return !vidUnder(ev) ? undefined : z >= 0 ? dragZoom(ev, z) : dragVid(ev) }
   const [x0, y0] = at(ev)
   held = now(); pause(); s.setPointerCapture(ev.pointerId)
   const move = m => { const [x, y] = at(m), dx = x - x0, dy = y - y0; if (!capDrag && !capSide && Math.hypot(dx, dy) < 8) return; $('exact').hidden = true; capOn = m.shiftKey ? -1 : c.i; capDrag = Math.abs(dy) < 8 ? 0 : fitCaps(c.mid + dy, capOn) - c.mid; const to = Math.min(Math.max(c.x + dx, 60), 1020); capSide = (Math.abs(to - 540) < 15 ? 540 : to) - c.x }
@@ -551,7 +575,7 @@ function paint() {
   else if (shown == video.src) return   // still looking for the frame: the last picture stays instead of black
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 1080, 1920)
   const inside = r => t >= r[0] && t < (r[1] ?? Infinity), big = !isPov() && (job.big || []).some(inside)
-  const zoom = job.zooms?.find(inside)?.[2] || 1, near = ([x, y, w, h]) => [x + w * (1 - 1 / zoom) / 2, y + h * (1 - 1 / zoom) / 2, w / zoom, h / zoom]
+  const punch = job.zooms?.find(inside), zoom = punch?.[2] || 1, near = ([x, y, w, h]) => [x + w * (1 - 1 / zoom) / 2, y + h * (1 - 1 / zoom) / 2, w / zoom, h / zoom]
   const box = seen.boxes[+big], bar = seen.bar, sh = job.src_h || 1080, gy = job.game_y || 0
   if (box.cam) {
     const gh = 1920 - bar - box.h, gw = (sh - gy) * 1080 / gh
@@ -559,7 +583,7 @@ function paint() {
     pic(video, [(video.videoWidth - gw) * box.gx, gy, gw, sh - gy], 0, bar + box.h, 1080, gh)
   } else {
     ctx.save(); ctx.beginPath(); ctx.rect(0, bar, 1080, 1920); ctx.clip()   // moved up, it goes behind the white bar
-    pic(video, near(bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920)), seen.vid_x + vidSide, bar + seen.vid_y + vidDrag, 1080, seen.keep)
+    pic(video, bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920), ...(punch ? closeUp(punch) : [seen.vid_x + vidSide, bar + seen.vid_y + vidDrag, 1080, seen.keep]))
     ctx.restore()
   }
   if (!isPov()) {
@@ -915,7 +939,7 @@ function picked(el) {
   if (it.row == 'zooms') {
     const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
     Object.assign(v, {type: 'range', min: 105, max: 160, step: 5, value: job.zooms[it.i][2] * 100}); v.setAttribute('aria-label', 'Zoom amount'); v.dataset.key = 'picked'
-    v.onchange = () => edit(() => { job.zooms[it.i][2] = v.value / 100 }); p.append(v)
+    v.onchange = () => edit(() => { job.zooms[it.i][2] = v.value / 100 }); p.append(v, job.cam ? '' : ' Drag the video in the preview to choose what the zoom shows')
   }
   if (it.row == 'sfx' || it.row == 'music') {
     const s = job[it.row][it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round((s[2] ?? 1) * 100)}%`)

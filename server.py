@@ -133,8 +133,9 @@ def check(job, original):
     for s in job.get("music", []):
         need(s[1] in songs, f"This song is gone from the music folder: {s[1]}")
     need(job.get("no_bar") in (None, True), "The white bar is on or off")
-    for a, b, z in job.get("zooms", []):
+    for a, b, z, *aim in job.get("zooms", []):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
+        need(len(aim) in (0, 2) and all(type(n) in (int, float) and 0 <= n <= 1 for n in aim), "A zoom must be aimed at a part of the video")
     for w in job.get("bw", []):
         need(len(w) == 2 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "Black and white must end after it starts")
     for w in job.get("speed", []):

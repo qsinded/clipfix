@@ -203,7 +203,7 @@ def apply(job, ids, q, heard=()):
             return "Big camera", o(a)
         z = q.get("amount") or (old and old[2]) or app.STYLES[job["look"]].get("zoom", 1.2)
         need(1.05 <= z <= 1.6, "A zoom is between 1.05 and 1.6")
-        put("zooms", [a, b, z])
+        put("zooms", [a, b, z, *(old[3:] if old else [])])
         return f"Zoom {z * 100:.0f}%", o(a)
 
     if kind == "flash":
