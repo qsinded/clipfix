@@ -242,6 +242,8 @@ def apply(job, ids, q, heard=()):
     if kind == "place":
         y = q.get("amount", 0)
         job.pop("cap_y", None)
+        for c in job["caps"]:
+            c.pop("y", None)
         if y:
             need(pov_style.bar_of(job) + 100 <= y <= 1800, f"Captions go between {pov_style.bar_of(job) + 100} and 1800")
             job["cap_y"] = round(y)
@@ -274,7 +276,7 @@ def describe(job, ids):
         out.append(f"Framing: cam {job['cam']} in a {round(high * 16 / 9)}x{high} picture, game_x {job.get('game_x', 0.5)}")
     for i, c in zip(ids["caps"], job["caps"]):
         lines = " / ".join((f"[{l[0]}] " if app.is_pov(job) else "") + l[1] for l in c["lines"])
-        out.append(f"{i} caption {o(cap_start(c)):.2f}-{o(c['end']):.2f}: {lines}" + "".join(f" ({k})" for k in ("hot", "shout", "who") if c.get(k)))
+        out.append(f"{i} caption {o(cap_start(c)):.2f}-{o(c['end']):.2f}: {lines}" + "".join(f" ({k})" for k in ("hot", "shout", "who") if c.get(k)) + (f" (moved on its own to {c['y']})" if "y" in c else ""))
     out += [f"{i} sound {o(s[0]):.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["sfx"], job.get("sfx", []))]
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]

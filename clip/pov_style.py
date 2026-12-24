@@ -8,6 +8,7 @@ job: src, keep (optional, 1300 if the source has 3-line captions), segs [[start,
 styles: w (plain white), red, gold, blue, green
 Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off the top, stack the facecam over the gameplay (16:9 source). card/end_line/hold are optional.
 "src_h": source height if not 1080. "ad": true prints #ad in the bar, ONLY when the campaign rules ask for it.
+"cap_y": the middle of all captions, in pixels from the top; "y" in one caption moves only that one.
 "no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
@@ -164,7 +165,7 @@ def build(job):
         align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
     o = lambda t: out_time(segs, t)
     end = sum(b - a for a, b in segs)
-    add = lambda layer, a, b, style, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},,0,0,0,,{text}")
+    add = lambda layer, a, b, style, text, name="": ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},{name},0,0,0,,{text}")
     drop = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
     if top:
         add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}{{\\p0}}")
@@ -174,9 +175,9 @@ def build(job):
         add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
     for a, b, tags, shape in flashes(job, top) + marks(job):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
-    for c in job["caps"]:
+    for n, c in enumerate(job["caps"]):   # its number goes in the name field, for the app
         hs = [keys[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
-        y, t0, t1 = job.get("cap_y", CAP_Y) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
+        y, t0, t1 = c.get("y", job.get("cap_y", CAP_Y)) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
         glow = next((keys[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
         for (s, text, st), h in zip(c["lines"], hs):
             font, size, _, sp = keys[s]
@@ -189,8 +190,8 @@ def build(job):
             base = f"\\pos(540,{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b{bold}\\fad(0,180)"
             if s == "gold":
                 base += "\\i1"
-            add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}")
-            add(3, t0, t1, "Cap", f"{{{base}\\3c&H000000&\\bord{6 if s == 'red' else 2.5}\\blur1}}{body}")
+            add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}", n)
+            add(3, t0, t1, "Cap", f"{{{base}\\3c&H000000&\\bord{6 if s == 'red' else 2.5}\\blur1}}{body}", n)
             y += h
     for a, b, text in job.get("notes", []):
         add(2, o(a), o(b), "Note", f"{{\\pos(540,{NOTE_Y})\\fad(250,250)\\bord9\\blur12}}*{text}*")

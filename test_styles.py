@@ -1,5 +1,5 @@
 """Existing clips must come out exactly as before the styles moved into files. `python test_styles.py save` stores the reference."""
-import copy, glob, hashlib, json, os, sys, unittest
+import copy, glob, hashlib, json, os, re, sys, unittest
 from unittest import mock
 
 SKILL = os.path.expanduser("~/.claude/skills/clip")
@@ -22,6 +22,7 @@ def outputs():
         os.chdir(os.path.dirname(f))
         try:
             text = repr((stream_style if "look" in job else pov_style).build(job))
+            text = re.sub(r"(Dialogue: \d,[^,]*,[^,]*,\w+),\d+,0,0,0,,", r"\1,,0,0,0,,", text)   # the caption's number is not drawn, and the saved hashes are older than it
         except (AssertionError, OSError, KeyError) as e:
             text = type(e).__name__
         out[f.replace("\\", "/")] = [asked, hashlib.sha256(text.encode()).hexdigest() if len(text) > 40 else text]
@@ -97,6 +98,12 @@ class Styles(unittest.TestCase):
         self.assertEqual((move(), move(vid_y=-301), move(vid_y=100, cam=[0, 0, 4, 3])), (0, -300, 0))
         self.assertEqual((move(vid_y=-1900), move(vid_y=1900)), (-1190, 1390))
         self.assertEqual((move(vid_y=-1900, no_bar=True), move(vid_y=1900, no_bar=True)), (-1720, 1720))
+
+    def test_one_caption_can_be_moved_alone(self):
+        caps = [{"lines": [["w", "one", [1]]], "end": 9}, {"lines": [["w", "two", [2]]], "end": 9, "y": 500}]
+        for build, look in ((pov_style.build, "pov"), (lambda j: stream_style.build(j)[0], "caps")):
+            rows = [l.split(",", 9) for l in build(self.job(look=look, cap_y=900, caps=copy.deepcopy(caps))).splitlines() if l.startswith("Dialogue: 3,")]
+            self.assertEqual({r[4]: float(r[9].split("pos(540,")[1].split(")")[0]) for r in rows}, {"0": 900, "1": 500})
 
     def test_a_picture_on_black_is_not_cut_by_the_bar(self):
         with mock.patch.object(pov_style, "PICTURED", {"show"}):

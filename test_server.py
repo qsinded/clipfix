@@ -75,6 +75,11 @@ class Rules(unittest.TestCase):
         server.check(job(cap_y=960), job())
         for y in (-1, 1921, "960", None, True, float("nan")):
             self.bad(cap_y=y)
+        moved = lambda y: [{"lines": [["w", "OH NO", [11, 11.5]]], "end": 13, "y": y}]
+        server.check(job(caps=moved(700)), job())
+        self.assertTrue(any("very low" in w for w in server.warnings(job(caps=moved(1600)), "")))
+        for y in (-1, 1921, "960", None, True, float("nan")):
+            self.bad(caps=moved(y))
         server.check(job(vid_y=-300), job())
         for y in (-1921, 1921, "0", None, True, float("nan")):
             self.bad(vid_y=y)

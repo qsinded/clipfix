@@ -114,7 +114,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div id="vidrow"><h2>Video</h2>
   <div class="pick" id="vidplace" role="group" aria-label="Where the video is"><button data-by="-40">Higher</button><button data-by="40">Lower</button><button data-by="">Original place</button><span>or drag it up and down in the preview</span></div></div>
   <h2>Captions</h2>
-  <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>or drag them up and down in the preview</span></div>
+  <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>These move all captions. Drag one in the preview to move only that one, or hold Shift to move all</span></div>
   <div id="caps"></div>
   <h2>Sounds and music</h2><div class="pick"><label>The video’s own sound <input type="range" id="voice" min="0" max="100" step="5"></label><span id="voicepct"></span></div><div id="sfxs"></div>
   <h2>Campaign rules</h2><p><button id="ruopen">Read rules from a link</button></p><pre id="rules"></pre>
@@ -172,6 +172,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends.</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom or color</dd>
+    <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
     <dt><kbd>S</kbd></dt><dd>Split the selected sound or song at the yellow line</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
@@ -282,7 +283,7 @@ function parse(ass) {
       styles[p[0]] = {fn: p[1], fs: +p[2], c1: p[3].slice(4), c3: p[5].slice(4), b: +p[7], i: +p[8], fsp: +p[13], bord: +p[16]}
     } else if (l.startsWith('Dialogue: ')) {
       const p = l.slice(10).split(','), raw = p.slice(9).join(',')
-      const e = {layer: +p[0], a: sec(p[1]), z: sec(p[2]), ...styles[p[3]], style: p[3], blur: 0, alpha: 0, runs: []}
+      const e = {layer: +p[0], a: sec(p[1]), z: sec(p[2]), ...styles[p[3]], style: p[3], cap: p[4] && +p[4], blur: 0, alpha: 0, runs: []}
       for (const m of raw.matchAll(/\{([^}]*)\}|([^{]+)/g)) {
         if (m[2] != null) { e.runs.push({text: m[2], from: e.wordAt ?? 0, c1: e.c1}); continue }
         const word = m[1].match(/^\\alpha&HFF&\\t\((-?\d+),/)
@@ -317,7 +318,7 @@ function drawSubs(t) {
     ctx.save()
     let [x, y] = e.pos || [540, 960]
     if (e.move) { const [x1, y1, x2, y2, , ms] = e.move, k = Math.min((t - e.a) * 1000 / ms, 1); x = x1 + (x2 - x1) * k; y = y1 + (y2 - y1) * k }
-    if (isCap(e)) y += capDrag
+    if (isCap(e) && (capOn < 0 || capOn == e.cap)) y += capDrag
     let see = 1 - e.alpha
     if (e.fad) see *= Math.min(1, e.fad[0] ? (t - e.a) * 1000 / e.fad[0] : 1, e.fad[1] ? (e.z - t) * 1000 / e.fad[1] : 1)
     ctx.globalAlpha = Math.max(see, 0)
@@ -343,20 +344,26 @@ function drawSubs(t) {
     ctx.restore()
   }
 }
-// ---- where the captions are: one height for all of them, set by dragging them in the preview or with the buttons
-let capDrag = 0   // how far they are being dragged, until the server has drawn them there
+// ---- where the captions are: one height for all of them (cap_y), and a caption can have its own (y)
+let capDrag = 0, capOn = -1   // how far a caption is being dragged until the server has drawn it there, and which one (-1 = all)
 const isCap = e => e.style == 'Cap' || (e.style == 'T' && e.layer == 3)
 function block(list) { const ys = list.map(e => e.pos[1]), a = Math.min(...ys), z = Math.max(...ys); return {mid: (a + z) / 2, half: (z - a + Math.max(...list.map(e => e.fs))) / 2} }
-function fitCaps(y) {   // the tallest caption, with its round face if there is one, stays between the white bar and the bottom
-  const groups = {}; for (const e of subs) if (isCap(e)) (groups[e.a] ||= []).push(e)
+function fitCaps(y, i = -1) {   // the tallest caption, with its round face if there is one, stays between the white bar and the bottom
+  const groups = {}; for (const e of subs) if (isCap(e) && (i < 0 || e.cap == i)) (groups[`${e.cap} ${e.a}`] ||= []).push(e)
   const half = Math.max(0, ...Object.values(groups).map(g => block(g).half)), face = Object.values(job.who || {}).some(w => w.face) ? 180 : 0
   return Math.round(Math.min(Math.max(y, seen.bar + half + face + 15), 1920 - half - 15))
 }
-function capsUnder(ev) {   // the caption on screen now, if the pointer is on its height
-  const r = $('cv').getBoundingClientRect(), scale = Math.min(r.width / 1080, r.height / 1920), y = (ev.clientY - r.top - (r.height - 1920 * scale) / 2) / scale, o = now()
-  const on = subs.filter(e => isCap(e) && o >= e.a && o < e.z), b = on.length && block(on)
-  return b && Math.abs(y - b.mid) < b.half + 25 ? {mid: seen.cap_y ?? b.mid, scale} : null
+function capMid(i, o) {   // the middle of caption i, and of its half height, at moment o
+  const on = subs.filter(e => isCap(e) && e.cap == i && (o == null || o >= e.a && o < e.z)), b = on.length && block(on.filter(e => e.a == on[0].a))
+  return b && {...b, mid: job.caps[i].y ?? seen.cap_y ?? b.mid, seen: b.mid}
 }
+function capsUnder(ev) {   // the caption on screen now under the pointer's height; the last one is drawn on top
+  const y = at(ev)[1], o = now()
+  for (let i = job.caps.length - 1; i >= 0; i--) { const b = capMid(i, o); if (b && Math.abs(y - b.seen) < b.half + 25) return {i, mid: b.mid} }
+  return null
+}
+const moveCap = (i, y) => edit(() => { job.caps[i].y = Math.round(y); sel = {row: 'caps', i} })
+const moveCaps = y => edit(() => { y == null ? delete job.cap_y : job.cap_y = Math.round(y); for (const c of job.caps) delete c.y })
 const MARK = '0000E6'   // the renderer's circle red
 let markDrag = [0, 0]   // shortcut: two circles on screen at once both follow the pointer until it is let go, then only the dragged one has moved
 function at(ev) { const r = $('cv').getBoundingClientRect(), k = Math.min(r.width / 1080, r.height / 1920); return [(ev.clientX - r.left - (r.width - 1080 * k) / 2) / k, (ev.clientY - r.top - (r.height - 1920 * k) / 2) / k] }
@@ -397,7 +404,7 @@ function dragVid(ev) {
 }
 $('vidplace').onclick = e => { const by = e.target.dataset.by; if (by != null) moveVid(by ? seen.vid_y + +by : 0) }
 const spots = {high: () => fitCaps(0), middle: () => fitCaps(960), low: () => fitCaps(1420)}
-$('place').onclick = e => { const to = e.target.dataset.to; if (to != null) edit(() => { to ? job.cap_y = spots[to]() : delete job.cap_y }) }
+$('place').onclick = e => { const to = e.target.dataset.to; if (to != null) moveCaps(to ? spots[to]() : null) }
 $('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && capsUnder(e) ? 'ns-resize' : seen && vidUnder(e) ? 'grab' : ''
 $('screen').onpointerdown = ev => {
   const m = !ev.button && seen && !busy() ? markUnder(ev) : -1
@@ -405,11 +412,12 @@ $('screen').onpointerdown = ev => {
   const c = !ev.button && seen && !capDrag && capsUnder(ev), s = $('screen')
   if (!c && !ev.button && seen && !capDrag && !vidDrag && vidUnder(ev) && !busy()) return dragVid(ev)
   if (!c || busy()) return
+  const y0 = at(ev)[1]
   held = now(); pause(); s.setPointerCapture(ev.pointerId)
-  const move = m => { $('exact').hidden = true; const d = (m.clientY - ev.clientY) / c.scale; capDrag = Math.abs(d) < 8 ? 0 : fitCaps(c.mid + d) - c.mid }
+  const move = m => { $('exact').hidden = true; const d = at(m)[1] - y0; capOn = m.shiftKey ? -1 : c.i; capDrag = Math.abs(d) < 8 ? 0 : fitCaps(c.mid + d, capOn) - c.mid }
   const stop = async () => {
     s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', cancel)
-    if (capDrag) await edit(() => { job.cap_y = Math.round(c.mid + capDrag) })
+    if (capDrag) await (capOn < 0 ? moveCaps(c.mid + capDrag) : moveCap(c.i, c.mid + capDrag))
     capDrag = 0
   }
   const cancel = () => { capDrag = 0; stop() }
@@ -445,9 +453,9 @@ function paint() {
     live.forEach((g, i) => { const w = 1080 / live.length, y = bar + box.h; pic(side(g.src, g.at + o - toOut(g.start), 'g' + job.guests.indexOf(g)), fit(g.cam, w, 1920 - y), i * w, y, w, 1920 - y) })
     const c = job.caps.find(c => t >= start(c) && t < c.end), who = c && job.who?.[c.who]
     if (who?.face) {
-      const [f, at, cam] = who.face, top = subs.filter(e => e.layer == 3 && o >= e.a && o < e.z).map(e => e.pos[1])
+      const [f, at, cam] = who.face, top = subs.filter(e => e.layer == 3 && e.cap == job.caps.indexOf(c) && o >= e.a && o < e.z).map(e => e.pos[1])
       if (top.length) {
-        const y = Math.min(...top) - 140 + capDrag
+        const y = Math.min(...top) - 140 + (capOn < 0 || capOn == job.caps.indexOf(c) ? capDrag : 0)
         ctx.save(); ctx.beginPath(); ctx.arc(540, y, 85, 0, 7); ctx.save(); ctx.clip(); pic(side(f, at, 'f' + c.who), fit(cam, 180, 180), 450, y - 90, 180, 180); ctx.restore()
         ctx.lineWidth = 10; ctx.strokeStyle = '#' + who.color; ctx.stroke(); ctx.restore()
       }
@@ -577,7 +585,7 @@ function draw() {
     return row
   }))
   $('vidrow').hidden = !!job.cam
-  for (const b of $('place').children) if (b.dataset.to != null) { const on = b.dataset.to ? job.cap_y == spots[b.dataset.to]() : job.cap_y == null; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) }
+  for (const b of $('place').children) if (b.dataset.to != null) { const on = (b.dataset.to ? job.cap_y == spots[b.dataset.to]() : job.cap_y == null) && job.caps.every(c => c.y == null); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) }
   $('caps').replaceChildren(...job.caps.map((c, i) => {
     const row = el('div', 'row' + (sel?.row == 'caps' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(start(c)))), mid = el('div', '', {}), end = el('div', '', {})
     t.title = 'Go to this caption'; t.dataset.key = `go.caps.${i}`
@@ -618,6 +626,11 @@ function picked(el) {
     const s = el('select', '', {}); s.setAttribute('aria-label', 'Flash color')
     s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
     s.onchange = () => edit(() => { job.flashes[it.i][1] = s.value }); p.append(s)
+  }
+  if (it.row == 'caps') {
+    const c = job.caps[it.i], b = capMid(it.i), add = (name, go) => { const x = el('button', '', {marginLeft: '4px'}, name); x.dataset.key = `picked.${name}`; x.onclick = go; p.append(x) }
+    if (b) for (const [name, by] of [['Higher', -40], ['Lower', 40]]) add(name, () => moveCap(it.i, fitCaps(b.mid + by, it.i)))
+    if (c.y != null) add('Back with the others', () => edit(() => { delete c.y }))
   }
   if (it.row == 'marks') p.append('Drag the circle in the preview to move it')
   if (it.row == 'zooms') {

@@ -88,6 +88,7 @@ def check(job, original):
         for style, text, times in c["lines"]:
             need(style in pov_style.KEYS, "Unknown caption colour")
             need(text.split() and len(text.split()) == len(times), f"Caption words and times do not match: {text}")
+        need("y" not in c or type(c["y"]) in (int, float) and 0 <= c["y"] <= 1920, "Captions must be on the screen")
         need(c["end"] > c["lines"][0][2][0], "A caption ends before it starts")
     songs = music() if job.get("music") else []
     for s in [*job.get("sfx", []), *job.get("music", [])]:
@@ -119,7 +120,7 @@ def warnings(job, rules):
     effects = sum(not s[1].startswith("song-") for s in job.get("sfx", []))   # music is not an effect
     if effects > 3:
         out.append(f"{effects} sound effects. Pros use 1 to 3 per clip.")
-    if job.get("cap_y", 0) > 1500:
+    if any(c.get("y", job.get("cap_y", 0)) > 1500 for c in job["caps"]):
         out.append("The captions are very low. The title and buttons of Shorts or TikTok can cover them.")
     if job.get("no_bar"):
         out.append("Without the white bar, the creator’s name and #ad are not on the screen. Check that the campaign allows that.")

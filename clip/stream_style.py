@@ -94,7 +94,7 @@ def build(job):
         align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
     end = sum(b - a for a, b in segs)
     big = windows(job)
-    add = lambda layer, a, b, tags, text: ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},T,,0,0,0,,{{{tags}}}{text}")
+    add = lambda layer, a, b, tags, text, name="": ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},T,{name},0,0,0,,{{{tags}}}{text}")
     case = str.upper if upper else str.lower
     if top:
         add(5, 0, end, "\\an7\\pos(0,0)\\bord0\\shad0\\p1", f"m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}")
@@ -116,7 +116,7 @@ def build(job):
     if job.get("credit"):
         add(4, 0, end, "\\pos(540,1500)\\fs44\\bord4\\1a&H40&", job["credit"])
     faces = []
-    for c in job["caps"]:
+    for n, c in enumerate(job["caps"]):   # its number goes in the name field, for the app
         who = job.get("who", {}).get(c.get("who"), {})
         ph = phrases(c, limit, style.get("words", 99))
         for i, (t, lines) in enumerate(ph):
@@ -128,13 +128,13 @@ def build(job):
                 y = top + seam - 15   # on the line between the two cameras, clear of both faces
             if style.get("on_seam"):
                 y = top + seam - (len(lines) - 1) * line_h / 2
-            if "cap_y" in job:
-                y = job["cap_y"] - (len(lines) - 1) * line_h / 2
+            if "y" in c or "cap_y" in job:
+                y = c.get("y", job.get("cap_y")) - (len(lines) - 1) * line_h / 2
             fs = round(size * 1.12) if c.get("shout") else size
             fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF") if c.get("hot") else style.get("color", "FFFFFF")), bgr(style.get("edge_color", "000000")))
             pop = f"\\fscx82\\fscy82\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)"
             for k, text in enumerate(lines):
-                add(3, a, b, f"\\pos(540,{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text))
+                add(3, a, b, f"\\pos(540,{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text), n)
             if who.get("face"):
                 faces.append((c["who"], a, b, y - 140))
     head = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "", "[V4+ Styles]",
