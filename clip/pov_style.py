@@ -50,6 +50,7 @@ def load_styles():
 
 
 KEYED = {k: v["keys"] for k, v in load_styles().items() if "keys" in v}   # templates that need no facecam; all have the same colour names
+PICTURED = {k for k, v in load_styles().items() if "picture" in v}   # templates with a picture on black: nothing is burned in low down
 KEYS = KEYED["pov"]
 FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5)}   # colour (BGR), transparency at the start, seconds to fade out
 
@@ -210,10 +211,14 @@ def bar_of(job):
     return 0 if job.get("no_bar") else job.get("bar", BAR)
 
 
+def keep_of(job):
+    """Source rows shown under the bar."""
+    return job.get("keep", 1920 if job.get("look") in PICTURED else KEEP) if bar_of(job) else 1920
+
+
 def move_of(job):
     """How far down the picture is moved: whole even pixels, and at least 200 rows of it stay on the screen."""
-    top = bar_of(job)
-    keep = job.get("keep", KEEP) if top else 1920
+    top, keep = bar_of(job), keep_of(job)
     return 0 if job.get("cam") else round(min(max(job.get("vid_y", 0), 200 - keep), 1720 - top) / 2) * 2
 
 
@@ -268,12 +273,12 @@ def main(jobfile, out, sound_only=False):
                 f += (f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS,split[c{n}][g{n}];[c{n}]crop={box},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{n}];"
                       f"[g{n}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{n}];"
                       f"[cc{n}][gg{n}]vstack,pad=1080:1920:0:{top}:black,setsar=1[{name}];")
-        keep = job.get("keep", KEEP) if top else 1920
+        keep = keep_of(job)
         whole = "" if top else ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"   # no bar: the picture fills the screen
         if not cam:
             move = move_of(job)
             up, down = max(-move, 0), max(move, 0)
-            shift = f",crop=1080:{min(keep - up, 1920 - top - down)}:0:{up}" if move else ""
+            shift = f",crop=1080:{min(keep - up, 1920 - top - down)}:0:{up}" if move or keep > 1920 - top else ""
             for n, s, e, z, name in bits:
                 close = f"{whole},crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else whole or f",crop=1080:{keep}:0:0"
                 view = f"{close}{shift},pad=1080:1920:0:{top + down}:black" if i < len(job["segs"]) else ""

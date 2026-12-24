@@ -238,7 +238,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": job.get("keep", pov_style.KEEP) if bar else 1920, "vid_y": pov_style.move_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "vid_y": pov_style.move_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def reversed_crop(text):

@@ -1,5 +1,6 @@
 """Existing clips must come out exactly as before the styles moved into files. `python test_styles.py save` stores the reference."""
 import copy, glob, hashlib, json, os, sys, unittest
+from unittest import mock
 
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -96,6 +97,10 @@ class Styles(unittest.TestCase):
         self.assertEqual((move(), move(vid_y=-301), move(vid_y=100, cam=[0, 0, 4, 3])), (0, -300, 0))
         self.assertEqual((move(vid_y=-1900), move(vid_y=1900)), (-1190, 1390))
         self.assertEqual((move(vid_y=-1900, no_bar=True), move(vid_y=1900, no_bar=True)), (-1720, 1720))
+
+    def test_a_picture_on_black_is_not_cut_by_the_bar(self):
+        with mock.patch.object(pov_style, "PICTURED", {"show"}):
+            self.assertEqual([pov_style.keep_of(j) for j in ({}, {"look": "show"}, {"look": "show", "keep": 1680}, {"no_bar": True})], [1390, 1920, 1680, 1920])
 
     def test_pov_captions_take_the_font(self):
         job = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "font": "Anton", "caps": [{"lines": [["red", "NO WAY", [1, 1.2]]], "end": 3}]}
