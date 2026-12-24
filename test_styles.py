@@ -269,6 +269,28 @@ class Styles(unittest.TestCase):
                     for d in got:   # picture and sound
                         self.assertAlmostEqual(float(d), 2.5 + 0.5 / case[2], delta=0.06, msg=f"{case} {got}")
 
+    def test_a_short_clip_keeps_its_end(self):
+        run, here = subprocess.run, os.getcwd()
+        self.addCleanup(os.chdir, here)
+        with tempfile.TemporaryDirectory() as tmp:
+            def go(case):
+                look, script, size = case
+                j, name = self.job(look=look, src=look + ".mp4", segs=[[3.5, 8.5]], caps=[], sfx=[]), f"{tmp}/{look}-o"
+                if look == "pov":
+                    del j["cam"]
+                run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=s={size}:r=24:d=14", "-f", "lavfi", "-i", "sine=d=14:r=48000", "-pix_fmt", "yuv420p", "-preset", "ultrafast", f"{tmp}/{look}.mp4"], check=True)
+                with open(name + ".json", "w") as f:
+                    json.dump(j, f)
+                r = run([sys.executable, os.path.join(SKILL, script), name + ".json", name + ".mp4"], capture_output=True, text=True)
+                return look, r.stderr, run(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "csv=p=0", name + ".mp4"], capture_output=True, text=True).stdout.split()
+            with ThreadPoolExecutor(2) as pool:
+                for look, err, got in pool.map(go, [("pov", "pov_style.py", "1080x1920"), ("iboclips", "stream_style.py", "1920x1080")]):
+                    self.assertEqual((err, len(got)), ("", 2), look)
+                    for d in got:
+                        self.assertAlmostEqual(float(d), 5, delta=0.06, msg=f"{look} {got}")
+        even = pov_style.evened
+        self.assertEqual(even(12), "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000")   # longer clips sound as they always did
+
     def test_a_picture_on_black_is_not_cut_by_the_bar(self):
         with mock.patch.object(pov_style, "PICTURED", {"show"}):
             self.assertEqual([pov_style.keep_of(j) for j in ({}, {"look": "show"}, {"look": "show", "keep": 1680}, {"no_bar": True})], [1390, 1920, 1680, 1920])

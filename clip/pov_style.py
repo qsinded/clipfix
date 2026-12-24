@@ -438,6 +438,13 @@ def grey(job):
     return out
 
 
+def evened(long):
+    """Filter that evens out the loudness of `long` seconds of sound. In a clip of a few seconds loudnorm loses the end, and the picture is cut to match:
+    give it silence to lose."""
+    even = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000"
+    return even if long >= 10 else f"apad=pad_dur=3,{even},atrim=0:{long:.4f}"
+
+
 def own_sound(job):
     """Filter for the loudness of the video's own sound: "voice", and "vol" where it is different."""
     level = job.get("voice", 1)
@@ -522,7 +529,8 @@ def main(jobfile, out, sound_only=False):
     if not sound_only:
         on_top, laid = overlays(job, 1, "cm", "cw")
         f += f"[cv]{grey(job)}tpad=stop_mode=clone:stop_duration={hold}{f'[cm];{laid}[cw]' if laid else ','}ass={ass}{fonts},format=yuv420p[v];"
-    f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)},apad=pad_dur={hold}[voice];"
+    long = out_time(play(job), job["segs"][-1][1]) + (job["card"][1] - job["card"][0] if "card" in job else 0)
+    f += f"[ca]{evened(long)}{own_sound(job)},apad=pad_dur={hold}[voice];"
     before = ["-i", out] if sound_only else on_top   # sound_only: input 1 is the finished video
     files, mix = sounds(job, 1 + before.count("-i"))
     f += mix

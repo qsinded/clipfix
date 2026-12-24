@@ -22,7 +22,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, flashes, frame_rate, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
+from pov_style import BAR, DEBLOCK, align, bar_of, evened, flashes, frame_rate, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -203,7 +203,7 @@ def main(jobfile, out):
     f += f"[{last}]{grey(job)}{f'null[cm];{laid}[cw]' if laid else ''}ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
     for i, (a, b) in enumerate(job["segs"]):
         f += own_audio(job, i, a, b)
-    f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)}[voice];"
+    f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,{evened(out_time(play(job), job['segs'][-1][1]))}{own_sound(job)}[voice];"
     files, mix = sounds(job, n)
     inputs += files
     f += mix
