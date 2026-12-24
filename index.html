@@ -54,7 +54,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
 .it.sel{outline:2px solid var(--go);outline-offset:-2px;z-index:2}.it[data-key^="tl.segs"]{border:solid var(--panel);border-width:0 2px;height:40px;margin-top:-1px;border-radius:7px;box-shadow:inset 0 0 0 1px #fff6}
-.it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff9;opacity:0}.it i.from{right:auto;left:0}.it:is(:hover,.sel,:focus-visible) i{opacity:1}
+.it.held{opacity:.65;z-index:3}.it i{position:absolute;right:0;top:0;bottom:0;width:8px;cursor:ew-resize;background:#fff9;opacity:0}.it i.from{right:auto;left:0}.it:is(:hover,.sel,:focus-visible) i{opacity:1}
 #head{position:absolute;top:0;bottom:0;width:2px;background:var(--go);pointer-events:none;z-index:3}
 #ruler{position:absolute;left:0;right:0;top:0;height:20px;cursor:pointer;color:var(--dim);font-size:14px}
 #ruler span{position:absolute;transform:translateX(-50%)}#ruler span:first-child{transform:none}
@@ -671,19 +671,19 @@ function heardOf(row, s) {   // the decoded sound and how long it is, or nothing
 async function loadSound(url) { const r = await fetch(url); if (!r.ok) throw Error(); (bufs[url] ||= {}).buffer = await ac.decodeAudioData(await r.arrayBuffer()) }
 const allSounds = () => ['sfx', 'music'].flatMap(row => (job[row] || []).map((s, i) => ({row, i, s})))
 function span(row, s) {   // where a sound plays, in seconds of the finished clip
-  const a = toOut(s[0]), len = s[3] ?? heardOf(row, s)?.body
-  return {a, z: len == null ? undefined : Math.min(a + len, total())}
+  const a = toOut(s[0]), len = s[3] ?? heardOf(row, s)?.body / (s[5] || 1)   // s = [time, name, volume, how long it is heard, where in the file it starts, speed]
+  return {a, z: !len ? undefined : Math.min(a + len, total())}
 }
 function hush() { for (const x of Object.values(singing)) x.src.stop(); singing = {} }
 function sing(o) {
   for (const {row, i, s} of [...allSounds(), ...(job.media || []).flatMap((m, i) => setup.media[m[2]]?.sound ? [{row: 'media', i, s: [m[0], m[2], m[6], toOut(m[1]) - toOut(m[0]), m[7]]}] : [])]) {
-    const key = row + i, h = heardOf(row, s), {a, z} = span(row, s), on = h && o >= a && o < z - .01, was = singing[key]
-    if (was && (!on || Math.abs(ac.currentTime - was.at - (o - a)) > .35)) { was.src.stop(); delete singing[key] }
+    const key = row + i, h = heardOf(row, s), {a, z} = span(row, s), on = h && o >= a && o < z - .01, was = singing[key], fast = s[5] || 1
+    if (was && (!on || was.fast != fast || Math.abs(ac.currentTime - was.at - (o - a)) > .35)) { was.src.stop(); delete singing[key] }
     if (!on || singing[key]) continue
-    const src = ac.createBufferSource(), gain = ac.createGain(), from = (s[4] || 0) + o - a
-    src.buffer = h.buffer; gain.gain.value = h.vol * (s[2] ?? 1); src.connect(gain).connect(ac.destination)
+    const src = ac.createBufferSource(), gain = ac.createGain(), from = (s[4] || 0) + (o - a) * fast
+    src.buffer = h.buffer; src.playbackRate.value = fast; gain.gain.value = h.vol * (s[2] ?? 1); src.connect(gain).connect(ac.destination)
     if (s[3] != null) Object.assign(src, {loop: true, loopStart: h.lead, loopEnd: h.buffer.duration})   // longer than its file: it starts over
-    src.start(0, h.lead + from % h.body, z - o); singing[key] = {src, at: ac.currentTime - (o - a)}
+    src.start(0, h.lead + from % h.body, (z - o) * fast); singing[key] = {src, fast, at: ac.currentTime - (o - a)}
   }
 }
 const now = () => playing && !video.seeking ? Math.min(toOutIn(seg, video.currentTime), total()) : held
@@ -811,7 +811,7 @@ function items() {
     ...(job.graphics || []).map((g, i) => ({row: 'graphics', i, a: g[0], z: g[1], name: g[3].split('\n')[0], colour: '#6d4fc2'})),
     ...(job.media || []).map((m, i) => ({row: 'media', i, a: m[0], z: m[1], name: m[2].replace(/\.\w+$/, ''), colour: '#0e7490'})),
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
-    ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
+    ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, '') + (s[5] ? ' ' + paceName(s[5]) : ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
     ...(isPov() ? (job.notes || []).map((n, i) => ({row: 'notes', i, a: n[0], z: n[1], name: n[2], colour: '#4b5563'})) : (job.guests || []).map((g, i) => ({row: 'guests', i, a: g.start, z: g.end, name: 'friend’s camera', colour: '#7a4a86'}))),
     ...(job.vol || []).map((v, i) => ({row: 'vol', i, a: v[0], z: v[1], name: v[2] ? Math.round(v[2] * 100) + '%' : 'silent', colour: v[2] ? '#2f7fb866' : '#b3322c66'})),
@@ -861,7 +861,12 @@ function draw() {
   const ruler = el('div', '', {}); ruler.id = 'ruler'
   Object.assign(ruler, {tabIndex: 0, role: 'slider', ariaLabel: 'Position in the clip', ariaValueMin: 0, ariaValueMax: T.toFixed(1), ariaValueNow: now().toFixed(1), ariaValueText: fmt(now())}); ruler.dataset.key = 'ruler'
   tl.append(ruler)
-  const tops = {}, high = r => r == 'vol' || r == 'segs' ? 40 : 26
+  const tops = {}, all = items(), deep = {}, high = r => r == 'vol' || r == 'segs' ? 40 : 26 * (deep[r]?.length || 1)
+  for (const it of [...all].sort((x, y) => x.a - y.a)) {   // items of one row that are on at the same time go under each other
+    const r = it.lane || it.row, a = toOut(it.a), ends = deep[r] ||= [], free = ends.findIndex(z => z <= a + .01)
+    if (r == 'segs' || r == 'vol') continue
+    it.deep = free < 0 ? ends.length : free; ends[it.deep] = it.end ?? (it.z ? toOut(it.z) : a + .1)
+  }
   let next = 24
   for (const r of rowsNow()) { tops[r] = next; next += high(r) + 2 }
   tl.style.height = next + 4 + 'px'
@@ -871,8 +876,8 @@ function draw() {
   whole.setAttribute('aria-label', `The video’s own sound, ${Math.round((job.voice ?? 1) * 100)}%`); whole.setAttribute('aria-pressed', sel?.row == 'voice')
   whole.append(document.createElement('canvas')); whole.onclick = () => { sel = {row: 'voice', i: 0}; draw() }
   tl.append(whole, el('canvas', 'film', {top: tops.segs + 'px'})); loadWave(); loadFilm(); zoomTo(zoomed)
-  for (const it of items()) {
-    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (it.row == 'vol' || it.row == 'segs' ? ' tall' : '') + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6 / zoomed) + '%'} : {})}, it.row == 'segs' ? '' : it.name)
+  for (const it of all) {
+    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (it.row == 'vol' || it.row == 'segs' ? ' tall' : '') + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 26 * (it.deep || 0) + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6 / zoomed) + '%'} : {})}, it.row == 'segs' ? '' : it.name)
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (it.row == 'sfx' || it.row == 'music') { e.append(el('b', 'lvl', {top: loudAt(job[it.row][it.i][2] ?? 1) * 100 + '%'})); e.title += '. Drag up or down for the volume' }
@@ -1035,8 +1040,15 @@ function picked(el) {
     Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: (s[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Sound volume'); v.dataset.key = 'picked'
     v.oninput = () => pct.textContent = ` ${v.value}%`
     v.onchange = () => edit(() => { s[2] = v.value / 100 })
-    p.append(v, pct)
+    const how = el('select', '', {marginLeft: '8px'}), r = s[5] || 1; how.setAttribute('aria-label', 'Sound speed'); how.title = 'Slower also sounds deeper, faster sounds higher'; how.dataset.key = 'picked.speed'
+    for (const v of [...new Set([.25, .3333, .5, .75, 1, 1.5, 2, 3, r])].sort((x, y) => x - y)) how.add(new Option(v == 1 ? 'normal speed' : paceName(v), v))
+    how.value = r; how.onchange = () => edit(() => soundSpeed(s, +how.value))
+    p.append(v, pct, how)
   }
+}
+function soundSpeed(s, r) {   // the same part of the sound is heard, in more or less time
+  const long = s[3] == null ? null : round(s[3] * (s[5] || 1) / r)
+  s.splice(2, 4, s[2] ?? 1, ...(r != 1 ? [long, s[4] || 0, r] : long ? [long, s[4] || 0] : []))
 }
 function retype(i, k, value) {
   const c = job.caps[i], l = c.lines[k], words = value.trim().split(/\s+/).filter(Boolean), old = l[2]
@@ -1049,9 +1061,9 @@ function move(it, d, edge) {   // d in seconds of the finished clip
   const T = total(), put = t => round(toSrc(Math.min(Math.max(toOut(t) + d, 0), T)))
   const s = job[it.row][it.i], h = (it.row == 'sfx' || it.row == 'music') && edge && heardOf(it.row, s)
   if (h) {   // cut or extend a sound; s = [time, name, volume, length, where in the sound it starts]
-    const {a, z} = span(it.row, s), from = s[4] || 0, by = edge == 'from' ? Math.min(Math.max(d, -from, -a), z - a - .1) : Math.min(Math.max(d, .1 - (z - a)), T - z)
+    const {a, z} = span(it.row, s), from = s[4] || 0, fast = s[5] || 1, by = edge == 'from' ? Math.min(Math.max(d, -from / fast, -a), z - a - .1) : Math.min(Math.max(d, .1 - (z - a)), T - z)
     s[2] ??= 1; s[4] = from
-    if (edge == 'from') { s[0] = round(toSrc(a + by)); s[3] = round(z - a - by); s[4] = round(from + by) } else s[3] = round(z - a + by)
+    if (edge == 'from') { s[0] = round(toSrc(a + by)); s[3] = round(z - a - by); s[4] = Math.max(round(from + by * fast), 0) } else s[3] = round(z - a + by)
     return
   }
   if (it.row == 'speed') {   // measured without its own speed, so the end you drag stays under the pointer
@@ -1108,7 +1120,7 @@ function grab(ev, it, e) {
   if (!edge && ['vol', 'sfx', 'music'].includes(it.row)) return grabSound(ev, it, e, px)
   if (it.row == 'segs') { if (!edge) return; pause() }   // a piece keeps its place, only its ends move
   e.setPointerCapture(ev.pointerId)
-  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px'; if (it.row == 'segs') jump(cutAt(it.i, d / px * total(), edge)) }
+  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; e.classList.toggle('held', !!d); if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px'; if (it.row == 'segs') jump(cutAt(it.i, d / px * total(), edge)) }
   e.onpointercancel = () => { e.onpointermove = null; draw(); if (it.row == 'segs') seek(held) }
   e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; if (it.row == 'segs') { if (!busy()) pull(it.i, d / px * total(), edge) } else edit(() => move(it, d / px * total(), edge)); draw() }
 }
@@ -1118,7 +1130,7 @@ function grabSound(ev, it, e, px) {   // sideways moves it, up and down changes 
   e.setPointerCapture(ev.pointerId)
   e.onpointermove = m => {
     d = m.clientX - ev.clientX; how ||= upDown(d, m.clientY - ev.clientY)
-    if (how == 'side') e.style.left = left + d + 'px'
+    if (how == 'side') { e.style.left = left + d + 'px'; e.classList.add('held') }
     if (how == 'vol') v = turn(was, m.clientY - ev.clientY, m, v => { s[2] = v; e.querySelector('.lvl')?.style.setProperty('top', loudAt(v) * 100 + '%') })
   }
   e.onpointercancel = () => { e.onpointermove = null; back(); draw() }
@@ -1154,7 +1166,7 @@ $('tl').addEventListener('contextmenu', e => {
   const t = round(toSrc(now())), cut = row == 'segs' && job.segs[+i], inside = cut && t > cut[0] + .2 && t < cut[1] - .2, sound = row == 'sfx' || row == 'music'
   const list = [
     ...(cut ? [['Split here', split, inside], ['Cut off this piece’s start', () => cutTo(+i, 0, t), inside], ['Cut off this piece’s end', () => cutTo(+i, 1, t), inside], ['Delete this piece', () => remove(), job.segs.length > 1]] : []),
-    ...(sound ? [['Split here', split, true]] : []), ...(row && !cut ? [['Delete', () => remove(), true]] : []), null,
+    ...(sound ? [['Split here', split, true], ['Slow this sound down', () => edit(() => soundSpeed(job[row][+i], .5)), true]] : []), ...(row && !cut ? [['Delete', () => remove(), true]] : []), null,
     ...[['Add a note for Claude here', 'addask'], ['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add speed up here', 'addfast'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
   $('menu').replaceChildren(...list.map(x => {
     if (!x) return document.createElement('hr')
@@ -1229,7 +1241,7 @@ function split() {
   const {row, i} = sel, s = job[row][i], {a, z} = span(row, s), o = now()
   if (!(o > a + .05 && o < z - .05)) return say('Put the yellow line inside the sound first, then split.', true)
   pause()
-  edit(() => { const from = s[4] || 0; job[row].splice(i, 1, [s[0], s[1], s[2] ?? 1, round(o - a), from], [round(toSrc(o)), s[1], s[2] ?? 1, round(z - o), round(from + o - a)]); sel = {row, i: i + 1} })
+  edit(() => { const from = s[4] || 0, fast = s.slice(5); job[row].splice(i, 1, [s[0], s[1], s[2] ?? 1, round(o - a), from, ...fast], [round(toSrc(o)), s[1], s[2] ?? 1, round(z - o), round(from + (o - a) * (fast[0] || 1)), ...fast]); sel = {row, i: i + 1} })
 }
 $('split').onclick = split
 $('voice').oninput = () => { $('voicepct').textContent = $('voice').value + '%'; setLevel($('voice').value / 100) }

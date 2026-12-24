@@ -136,11 +136,19 @@ def apply(job, ids, q, heard=()):
         job["caps"][:], ids["caps"][:] = [job["caps"][i] for i in order], [ids["caps"][i] for i in order]
         return f"Caption “{cap_text(c)}”", o(cap_start(c))
 
+    def paced(cut):
+        """[length, offset, speed] of a sound at the speed that is asked for; the same part of it is heard."""
+        long, offset, was = [*cut, *(None, 0, 1)[len(cut):]]
+        r = q.get("rate", was)
+        need(isinstance(r, (int, float)) and 0.25 <= r <= 4, "rate is between 0.25 (4 times slower) and 4")
+        long = long and round(long * was / r, 3)
+        return [long, offset, r] if r != 1 else [long, offset] if long else []
+
     if kind == "sound":
         t = to_src(segs, min(moment("start"), total - 0.1), True) if "start" in q or not old else old[0]
         name = q.get("name") or (old and old[1])
         need(name in pov_style.SFX, "Sounds: " + ", ".join(pov_style.SFX))
-        put("sfx", [t, name, q.get("amount", old[2] if old and len(old) > 2 else 1), *(old[3:] if old and name == old[1] else [])])
+        put("sfx", [t, name, q.get("amount", old[2] if old and len(old) > 2 else 1), *paced(old[3:] if old and name == old[1] else [])])
         return f"Sound: {name}", o(t)
 
     if kind == "music":
@@ -148,9 +156,10 @@ def apply(job, ids, q, heard=()):
         name = q.get("name") or (old and old[1])
         need(name in songs, "Music on this PC: " + (", ".join(songs) or "none. The user can add a song with Add music, From this PC"))
         t = to_src(segs, min(moment("start"), total - 0.1), True) if "start" in q or not old else old[0]
-        long = moment("end") - o(t) if "end" in q else old[3] if old and len(old) > 3 else total - o(t)
+        long, offset, *rate = paced(old[3:] if old and len(old) > 3 else [total - o(t)]) or [None, 0]
+        long = moment("end") - o(t) if "end" in q else long or total - o(t)
         need(long >= 0.1, "end must come after start")
-        put("music", [t, name, q.get("amount", old[2] if old and len(old) > 2 else 0.3), round(long, 3), old[4] if old and len(old) > 4 and name == old[1] else 0])
+        put("music", [t, name, q.get("amount", old[2] if old and len(old) > 2 else 0.3), round(long, 3), offset if old and name == old[1] else 0, *rate])
         return f"Music: {name[:-4]}", o(t)
 
     if kind == "arrow":
@@ -316,6 +325,9 @@ def cap_text(c):
     return " ".join(l[1] for l in c["lines"])
 
 
+sped = lambda s: f", speed {s[5]}" if len(s) > 5 else ""
+
+
 def describe(job, ids):
     """The timeline as text, in seconds of the finished clip."""
     segs = pov_style.play(job)
@@ -329,7 +341,7 @@ def describe(job, ids):
     for i, c in zip(ids["caps"], job["caps"]):
         lines = " / ".join((f"[{l[0]}] " if app.is_pov(job) else "") + l[1] for l in c["lines"])
         out.append(f"{i} caption {o(cap_start(c)):.2f}-{o(c['end']):.2f}: {lines}" + "".join(f" ({k})" for k in ("hot", "shout", "who") if c.get(k)) + (f" (moved on its own to {c['y']})" if "y" in c else ""))
-    out += [f"{i} sound {o(s[0]):.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["sfx"], job.get("sfx", []))]
+    out += [f"{i} sound {o(s[0]):.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}{sped(s)}" for i, s in zip(ids["sfx"], job.get("sfx", []))]
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
     out += [f"{i} grey (black and white) {o(w[0]):.2f}-{o(w[1]):.2f}{f', strength {w[2]}' if len(w) > 2 else ''}" for i, w in zip(ids["bw"], job.get("bw", []))]
@@ -338,7 +350,7 @@ def describe(job, ids):
     out += [f"{i} arrow (red circle) {o(m[0]):.2f}-{o(m[1]):.2f}, at x {m[2]}, y {m[3]}" for i, m in zip(ids["marks"], job.get("marks", []))]
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
     out += [f"{i} volume {o(w[0]):.2f}-{o(w[1]):.2f}: the video's own sound at {w[2] * 100:.0f}%" for i, w in zip(ids["vol"], job.get("vol", []))]
-    out += [f"{i} music {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 else total:.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["music"], job.get("music", []))]
+    out += [f"{i} music {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 and s[3] else total:.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}{sped(s)}" for i, s in zip(ids["music"], job.get("music", []))]
     out += [f"{i} overlay ({g[2]}) {o(g[0]):.2f}-{o(g[1]):.2f}: {' / '.join(g[3].splitlines())}, middle at x {g[4]}, y {g[5]}, size {g[6]}, color {g[7]}" for i, g in zip(ids["graphics"], job.get("graphics", []))]
     out += [f"{i} note from the user {o(n[0]):.2f}-{o(n[1]):.2f}: “{n[2]}”" for i, n in zip(ids["asks"], job.get("asks", [])) if n[2].strip()]
     out += [f"The user put {m[2]} over the picture {o(m[0]):.2f}-{o(m[1]):.2f}, middle at x {m[3]}, y {m[4]}, {m[5]} wide. Only the user can change it" for m in job.get("media", [])]
@@ -356,13 +368,13 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"time": NUM}, "required": ["time"]}},
     {"name": "edit", "description": """Make ONE change. The user sees it land on the timeline with your reason. Times are seconds of the finished clip. Give an id to change that item (only the fields you pass change); leave id out to add one.
 caption: start, end, lines (1-3), hot (accent color), shout (bigger capitals)
-sound: start, name, amount (volume, 1 = normal)
+sound: start, name, amount (volume, 1 = normal), rate (speed of the sound, 0.25-4: 0.5 = twice as slow and deeper)
 big: start, end (the camera grows)
 zoom: start, end, amount (1.05-1.6, a punch-in on the camera)
 flash: start, name (white or red), amount (strength, 0.1-1, 1 = normal)
 tempo: start, end, amount (speed of the video there: 0.33 = 3 times slower, 2 = twice as fast; start and end are the part as it plays now, and everything after it moves). Under 0.8 s of footage is enough for slow motion
 grey: start, end, amount (strength, 0.1-1: 1 = fully black and white, 0.5 = half the colour left) (captions keep their colour)
-music: start, end, name, amount (0.3 = under a voice). A song longer than its file starts over
+music: start, end, name, amount (0.3 = under a voice). rate as in sound. A song longer than its file starts over
 arrow: start, end, x, y (a red circle at that place on the 1080x1920 screen with an arrow tapping it)
 overlay: start, end, name (title: big lines, the last one colored. list: a heading, then 1-5 things that get ticked off. counter: the number in line 1 counts up, line 2 says what it is. name: a name tag, line 2 is who they are. progress: a bar that fills while it is on), lines (at most 40 letters each), x and y (its middle on the 1080x1920 screen), amount (size, 1 = normal), hex (color, RRGGBB)
 level: amount (loudness of the video's own sound in the whole clip, 0-2, 1 = normal)
@@ -374,7 +386,7 @@ template: name. font: name, empty for the template's own
 place: amount (moves all captions: their middle in pixels from the top of the 1920 high clip; 960 is the middle, above 1500 apps cover them; 0 = the template's own place)
 delete: id""",
      "inputSchema": {"type": "object", "required": ["action", "why"], "additionalProperties": False, "properties": {
-         "action": {"enum": [*(k for k in ROWS if k != "note"), "level", "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM, "x": NUM, "y": NUM, "on": {"type": "boolean"}, "hex": template.COLOUR,
+         "action": {"enum": [*(k for k in ROWS if k != "note"), "level", "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM, "rate": NUM, "x": NUM, "y": NUM, "on": {"type": "boolean"}, "hex": template.COLOUR,
          "cam": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "game_x": NUM,
          "lines": {"type": "array", "items": {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
              "text": TEXT, "color": {"enum": list(pov_style.KEYS), "description": "only when the captions in result start with a [color]"}}}},

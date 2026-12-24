@@ -69,10 +69,23 @@ class Styles(unittest.TestCase):
         files, f = pov_style.sounds(j, 1)
         self.assertEqual((len(files), files[-1]), (6, pov_style.MUSIC + "a.mp3"))
         self.assertIn("atrim=0.5:2.500", f); self.assertIn("atrim=1:6.000", f); self.assertIn("amix=inputs=4", f)
-        self.assertNotIn("aloop", f.split("[s0]")[0])
+        self.assertNotIn("aloop", f.split("[s0]")[0]); self.assertNotIn("asetrate", f)
         pov = {"pov": ["AAA", "BBB"], "title": "TTT", "segs": [[0, 10]], "caps": [{"lines": [["w", "one line", [1, 1.2]]], "end": 3}], "no_bar": True}
         for text in (pov_style.build(pov), stream_style.build(self.job(look="caps", no_bar=True))[0]):
             self.assertNotIn("m 0 0 l 1080 0", text); self.assertNotIn("AAA", text)
+
+    def test_a_sound_can_be_slower_or_faster(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pov_style, "SFX_DIR", tmp + "/"), mock.patch.dict(pov_style.SFX, {"x": ["x.wav", 0, 1]}):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=1000:d=1:r=48000", tmp + "/x.wav"], check=True)
+            for sound, long, tone in (([1, "x"], 1, 1000), ([1, "x", 1, None, 0, 0.5], 2, 500), ([1, "x", 1, None, 0, 2], 0.5, 2000), ([1, "x", 1, 1.2, 0.2, 0.5], 1.2, 500)):
+                files, f = pov_style.sounds(self.job(segs=[[0, 5]], sfx=[sound]), 1)
+                raw = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=5", *files, "-filter_complex", "[0:a]anull[voice];" + f, "-map", "[a]", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"], capture_output=True, check=True).stdout
+                pcm = array.array("h", raw)
+                on = [i / 48000 for i, v in enumerate(pcm) if abs(v) > 300]
+                self.assertAlmostEqual(on[0], 1, delta=0.03, msg=sound)
+                self.assertAlmostEqual(on[-1] - on[0], long, delta=0.05, msg=sound)
+                part = pcm[int(1.1 * 48000):int(1.4 * 48000)]
+                self.assertAlmostEqual(sum(a < 0 <= b for a, b in zip(part, part[1:])) / 0.3, tone, delta=tone * 0.03, msg=sound)
 
     def test_circle_stays_still_and_its_arrow_taps_it(self):
         j = self.job(segs=[[0, 2], [5, 10]], marks=[[1, 6, 975, 900], [3, 4, 540, 900]])   # the second one was cut out

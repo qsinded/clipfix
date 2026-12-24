@@ -144,7 +144,8 @@ class Rules(unittest.TestCase):
         self.bad(flashes=[[11, "}{"]])
         self.bad(font="Nope")
         server.check(job(no_bar=True, sfx=[[12, "boom", 1, 0.5, 0.2]]), job())
-        for s in ([12, "boom", 4], [12, "boom", 1, 0], [12, "boom", 1, 1, -1], [12, "boom", "1"], [12, "boom", 1, 1, 0, 0], ["12", "boom"]):
+        server.check(job(sfx=[[12, "boom", 1, None, 0, 0.5], [12, "boom", 1, 2, 0, 0.5]]), job())
+        for s in ([12, "boom", 4], [12, "boom", 1, 0], [12, "boom", 1, 1, -1], [12, "boom", "1"], [12, "boom", 1, 1, 0, 0], [12, "boom", 1, 1, 0, 9], [12, "boom", 1, None, 0], [12, "boom", 1, 1, 0, None], [12, "boom", 1, 1, 0, 1, 1], ["12", "boom"]):
             self.bad(sfx=[s])
         self.bad(no_bar="yes")
         server.check(job(marks=[[0, 5, 975, 900]], voice=0.15), job())

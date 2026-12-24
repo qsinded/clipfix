@@ -457,14 +457,16 @@ def own_sound(job):
 
 
 def sounds(job, first):
-    """(ffmpeg inputs, filters) for the sfx and music, as [s0], [s1]... Both are [t, name, gain, length, offset]; the last three are optional.
-    Length and offset are seconds of the sound itself; one that is longer than its file starts over."""
+    """(ffmpeg inputs, filters) for the sfx and music, as [s0], [s1]... Both are [t, name, gain, length, offset, speed]; the last four are optional.
+    Length: how long it is heard (None = to its end); one that is longer than its file starts over. Offset: seconds of the file.
+    Speed 0.5 = twice as slow, and deeper, like a tape."""
     rows = [(SFX_DIR + SFX[s[1]][0], *SFX[s[1]][1:], s) for s in job.get("sfx", [])] + [(MUSIC + s[1], 0, 1, s) for s in job.get("music", [])]
     inputs, f, segs, known = [], "", play(job), media() if job.get("media") else {}
     rows += [(MEDIA + m[2], 0, 1, [m[0], m[2], m[6], out_time(segs, m[1]) - out_time(segs, m[0]), m[7] % known[m[2]]["secs"]]) for m in job.get("media", []) if known[m[2]]["sound"] and m[6]]
     for k, (file, lead, vol, s) in enumerate(rows):
-        gain, length, offset = [*s[2:], *(1, None, 0)[len(s) - 2:]]
-        cut = f"aloop=loop=-1:size=2147483647,atrim={offset}:{offset + length:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(length - 0.04, 0):.3f}:d=0.04," if length else ""
+        gain, length, offset, rate = [*s[2:], *(1, None, 0, 1)[len(s) - 2:]]
+        tape = f"aresample=48000,asetrate={round(48000 * rate)}," if rate != 1 else ""
+        cut = f"aloop=loop=-1:size=2147483647,atrim={offset}:{offset + length * rate:.3f},asetpts=PTS-STARTPTS,{tape}afade=t=out:st={max(length - 0.04, 0):.3f}:d=0.04," if length else tape
         inputs += ["-i", file]
         f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,{cut}aresample=48000,volume={vol * gain:.3f},adelay={round(out_time(segs, s[0]) * 1000)}:all=1[s{k}];"
     return inputs, f + "[voice]" + "".join(f"[s{k}]" for k in range(len(rows))) + f"amix=inputs={len(rows) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"

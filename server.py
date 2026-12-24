@@ -124,10 +124,12 @@ def check(job, original):
         need(c["end"] > c["lines"][0][2][0], "A caption ends before it starts")
     songs = music() if job.get("music") else []
     for s in [*job.get("sfx", []), *job.get("music", [])]:
-        need(2 <= len(s) <= 5 and all(type(x) in (int, float) for x in (s[0], *s[2:])) and s[0] >= 0, "A sound has a wrong time")
+        full = len(s) == 6 and s[3] is None   # a slower or faster sound that is not cut
+        need(2 <= len(s) <= 6 and all(type(x) in (int, float) for x in (s[0], s[2] if len(s) > 2 else 1, *s[4 if full else 3:])) and s[0] >= 0, "A sound has a wrong time")
         need(len(s) < 3 or 0 <= s[2] <= 3, "Sound volume must be between 0 and 300%")
-        need(len(s) < 4 or 0.05 <= s[3] <= 3600, "A sound must last at least 0.05 seconds")
+        need(len(s) < 4 or full or 0.05 <= s[3] <= 3600, "A sound must last at least 0.05 seconds")
         need(len(s) < 5 or 0 <= s[4] <= 36000, "A sound cannot start before its beginning")
+        need(len(s) < 6 or 0.25 <= s[5] <= 4, "A sound can play 4 times slower to 4 times faster")
     for s in job.get("sfx", []):
         need(s[1] in pov_style.SFX, f"Unknown sound: {s[1]}")
     for s in job.get("music", []):

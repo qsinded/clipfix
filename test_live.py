@@ -174,6 +174,14 @@ class Edits(unittest.TestCase):
         self.job["sfx"][0][2:] = [1, 0.7, 0.2]
         self.do("sound", id="s1", amount=0.5)
         self.assertEqual(self.job["sfx"][0][2:], [0.5, 0.7, 0.2])
+        self.do("sound", id="s1", rate=0.5)
+        self.assertEqual(self.job["sfx"][0][2:], [0.5, 1.4, 0.2, 0.5])   # the same part of the sound, twice as long
+        self.assertIn("speed 0.5", live.describe(self.job, self.ids))
+        self.do("sound", id="s1", rate=1)
+        self.assertEqual(self.job["sfx"][0][2:], [0.5, 0.7, 0.2])
+        self.do("sound", start=5, name="ding", rate=0.5)
+        self.assertEqual(self.job["sfx"][-1][1:], ["ding", 1, None, 0, 0.5])
+        self.bad("rate", "sound", id="s1", rate=20)
 
     @mock.patch.object(server, "music", lambda: ["song.mp3"])
     def test_circle_music_level_and_bar(self):
