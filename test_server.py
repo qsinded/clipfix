@@ -1,4 +1,4 @@
-import base64, copy, http.client, json, os, subprocess, tempfile, threading, unittest
+import base64, copy, http.client, json, os, re, subprocess, tempfile, threading, unittest
 from unittest import mock
 
 import server
@@ -35,6 +35,28 @@ class Rules(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "No sound"):
                 server.add_music("x.mp3", base64.b64encode(b"text").decode())
             self.assertEqual((server.music(), len(os.listdir(tmp + "/music"))), (["My Song.mp3", "my song 2.mp3", "song.mp3"], 3))
+
+    def test_added_pictures_and_videos_become_files_that_can_be_shown(self):
+        make = lambda *a: base64.b64encode(subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", *a, "-"], capture_output=True, check=True).stdout).decode()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.pov_style, "MEDIA", tmp + "/media/"):
+            names = [server.add_media(n, d) for n, d in (("..\\My: cat.JPG", make("color=red:s=3000x1500", "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2pipe")), ("loop.gif", make("testsrc=s=101x51:d=1", "-f", "gif")))]
+            self.assertEqual(names, ["My cat.png", "loop.mp4"])
+            got = server.pov_style.media()
+            self.assertEqual([(m["w"], m["h"], m["sound"]) for m in got.values()], [(1080, 540, False), (100, 50, False)])
+            self.assertEqual(got["My cat.png"]["secs"], 0)
+            self.assertAlmostEqual(got["loop.mp4"]["secs"], 1, delta=0.1)
+            for junk in (b"text", base64.b64decode(make("sine=d=0.2", "-f", "wav"))):
+                with self.assertRaisesRegex(ValueError, "picture or video"):
+                    server.add_media("x.png", base64.b64encode(junk).decode())
+            self.assertEqual(sorted(os.listdir(tmp + "/media")), ["My cat.png", "loop.mp4", "media.json"])
+            good = [11, 12, "My cat.png", 540, 900, 400, 1, 0]
+            server.check(job(media=[good], vid_x=-50, cap_x=300), job())
+            for i, v in ((1, 10), (2, "../x.png"), (3, 2000), (5, 10), (5, "1"), (6, 3), (7, -1)):
+                self.bad(media=[[*good[:i], v, *good[i + 1:]]])
+            self.bad(vid_x=3000)
+            self.bad(cap_x="1")
+        small, _ = server.frame_job(job(media=[[11, 19, "a", 540, 900, 400, 1, 0.5], [31, 32, "b", 540, 900, 400, 1, 0]]), 4)
+        self.assertEqual(small["media"], [[13.5, 14.3, "a", 540, 900, 400, 0, 3.0]])
 
     def test_good_job_passes(self):
         server.check(job(), job())
@@ -134,6 +156,12 @@ class Frames(unittest.TestCase):
     def test_the_film_strip_has_a_picture_for_every_moment(self):
         for full in ("250", "3"):   # few full pictures in the video, or enough to use only those
             self.pictures(full)
+
+    def test_no_function_of_the_page_replaces_another(self):   # a second function with the same name silently wins: once it stopped all sound
+        with open(os.path.join(os.path.dirname(os.path.abspath(server.__file__)), "index.html"), encoding="utf8") as f:
+            names = re.findall(r"^(?:async )?function (\w+)|^(?:const|let) (\w+) =", f.read(), re.M)
+        names = [a or b for a, b in names]
+        self.assertEqual({n for n in names if names.count(n) > 1}, set())
 
     def pictures(self, full):
         with tempfile.TemporaryDirectory() as tmp:

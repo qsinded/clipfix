@@ -1,6 +1,6 @@
 """Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
 Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
-import array, base64, copy, json, math, mimetypes, os, re, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+import array, base64, copy, json, math, mimetypes, os, re, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -56,6 +56,37 @@ def add_music(name, data):
     return new + ".mp3"
 
 
+media_lock = threading.Lock()
+
+
+def add_media(name, data):
+    """Keep a picture (as png) or a video (as mp4) the user picked, in a form both the browser and ffmpeg can show. Returns its name."""
+    bad = "This is not a picture or video that can be used. Try a PNG, JPG, GIF or MP4."
+    base = " ".join(re.sub(r"[^\w '&()-]+", " ", os.path.splitext(name)[0]).split())[:60] or "media"
+    with media_lock, tempfile.TemporaryDirectory() as tmp:
+        os.makedirs(pov_style.MEDIA, exist_ok=True)
+        with open(f"{tmp}/in", "wb") as f:
+            f.write(base64.b64decode(data))
+        look = lambda file: json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=format_name,duration:stream=codec_type,width,height", "-of", "json", file], capture_output=True, text=True).stdout or "{}")
+        kind = look(f"{tmp}/in").get("format", {}).get("format_name", "")
+        still = kind.endswith("_pipe") or kind == "image2"
+        fit = "scale='min(1080,iw)':'min(1920,ih)':force_original_aspect_ratio=decrease"
+        made = f"{tmp}/made" + (".png" if still else ".mp4")
+        # shortcut: a see-through GIF or video gets a black background; keep it as webm if somebody needs that
+        how = ["-frames:v", "1", "-vf", fit] if still else ["-t", "600", "-map", "0:V:0", "-map", "0:a:0?", "-vf", fit + ":force_divisible_by=2,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-g", "30", "-c:a", "aac", "-b:a", "192k"]
+        if subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", f"{tmp}/in", *how, made], capture_output=True).returncode or not os.path.isfile(made) or not os.path.getsize(made):
+            raise ValueError(bad)
+        info, have, n = look(made), {f.lower() for f in os.listdir(pov_style.MEDIA)}, 1
+        size, new, end = next(s for s in info["streams"] if s["codec_type"] == "video"), base, made[-4:]
+        while (new + end).lower() in have:
+            n += 1
+            new = f"{base} {n}"
+        shutil.copyfile(made, pov_style.MEDIA + new + end)
+        write(pov_style.MEDIA + "media.json", {**pov_style.media(), new + end: {"w": size["width"], "h": size["height"], "secs": 0 if still else float(info["format"]["duration"]),
+                                                                                  "sound": any(s["codec_type"] == "audio" for s in info["streams"])}})
+    return new + end
+
+
 def check(job, original):
     """Raise ValueError with a reason the user can read."""
     def need(ok, why):
@@ -88,6 +119,7 @@ def check(job, original):
         for style, text, times in c["lines"]:
             need(style in pov_style.KEYS, "Unknown caption colour")
             need(text.split() and len(text.split()) == len(times), f"Caption words and times do not match: {text}")
+        need("x" not in c or type(c["x"]) in (int, float) and 0 <= c["x"] <= 1080, "Captions must be on the screen")
         need("y" not in c or type(c["y"]) in (int, float) and 0 <= c["y"] <= 1920, "Captions must be on the screen")
         need(c["end"] > c["lines"][0][2][0], "A caption ends before it starts")
     songs = music() if job.get("music") else []
@@ -123,6 +155,14 @@ def check(job, original):
     parts = sorted(job.get("vol", []))
     need(all(a[1] <= b[0] for a, b in zip(parts, parts[1:])), "Two volume changes cannot overlap. Move or shorten one first.")
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
+    for k, low, high in (("cap_x", 0, 1080), ("vid_x", -1080, 1080)):
+        need(k not in job or type(job[k]) in (int, float) and low <= job[k] <= high, "Captions and video must stay on the screen")
+    have = pov_style.media() if job.get("media") else {}
+    for m in job.get("media", []):
+        need(len(m) == 8 and all(type(n) in (int, float) for n in (*m[:2], *m[3:])) and 0 <= m[0] < m[1], "A picture or video must end after it starts")
+        need(m[2] in have, f"This file is gone from the media folder: {m[2]}")
+        need(0 <= m[3] <= 1080 and 0 <= m[4] <= 1920 and 40 <= m[5] <= 3000, "A picture or video must stay on the screen")
+        need(0 <= m[6] <= 2 and 0 <= m[7] <= 36000, "The volume of a video must be between 0 and 200%")
     need("vid_y" not in job or type(job["vid_y"]) in (int, float) and -1920 <= job["vid_y"] <= 1920, "The video must stay on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
@@ -253,7 +293,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "vid_y": pov_style.move_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def wave(video, a, b):
@@ -310,7 +350,9 @@ def frame_job(job, t):
         start = max(g["start"], cut[0][0])
         if start < min(g["end"], cut[-1][1]):
             guests.append({**g, "start": start, "at": g["at"] + pov_style.out_time(segs, start) - pov_style.out_time(segs, g["start"])})
-    job.update(segs=cut, guests=guests, sfx=[], music=[])
+    media = [[max(m[0], cut[0][0]), min(m[1], cut[-1][1]), *m[2:6], 0, round(m[7] + pov_style.out_time(segs, max(m[0], cut[0][0])) - pov_style.out_time(segs, m[0]), 3)]
+             for m in job.get("media", []) if m[0] < cut[-1][1] and m[1] > cut[0][0]]
+    job.update(segs=cut, guests=guests, sfx=[], music=[], media=media)
     return job, t - first
 
 
@@ -429,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
             if at == "/api/clips":
                 return self.reply(clips())
             if at == "/api/setup":
-                return self.reply({"styles": STYLES, "music": music(), "packed": config.PACKED, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
+                return self.reply({"styles": STYLES, "music": music(), "media": pov_style.media(), "packed": config.PACKED, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
                                    "fonts": {k: {"above": v["above"], "below": v["below"], "file": os.path.basename(v["file"]) if v["file"].startswith(font_info.HERE) else None}
                                              for k, v in font_info.FONTS.items()}})
             if at == "/api/render":
@@ -440,6 +482,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(pov_style.SFX_DIR + pov_style.SFX[at[5:]][0])
             if at.startswith("/music/") and unquote(at[7:]) in music():
                 return self.file(pov_style.MUSIC + unquote(at[7:]))
+            if at.startswith("/library/") and unquote(at[9:]) in pov_style.media():
+                return self.file(pov_style.MEDIA + unquote(at[9:]))
             if at.startswith("/font/") and at[6:] in os.listdir(font_info.HERE):
                 return self.file(os.path.join(font_info.HERE, at[6:]))
         if config.PACKED and at == "/api/settings":
@@ -450,6 +494,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"clips": ROOT, "claude": config.claude_state()})
         if post and at == "/api/music":
             return self.reply({"file": add_music(q["name"], q["data"]), "music": music()})
+        if post and at == "/api/media":
+            return self.reply({"file": add_media(q["name"], q["data"]), "media": pov_style.media()})
         if post and at == "/api/stop":
             live.stop(q.get("clip"))
             return self.reply({})

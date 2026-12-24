@@ -36,7 +36,9 @@ button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
 .warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
 pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;margin:0}
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
-#snd,#mus{max-width:150px}
+.shelf{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.shelf button{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:grab}
+#medias button{width:128px;padding:4px}#medias :is(img,video){display:block;width:100%;height:84px;object-fit:contain;background:#000;border-radius:4px;margin-bottom:4px;pointer-events:none}
+.dropping{box-shadow:inset 0 0 0 2px var(--go)}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}#picked{flex:1;text-align:center;min-height:36px;align-content:center}#tools label{display:flex;gap:8px;align-items:center;color:var(--dim)}#tlzoom{width:120px}
 #tlwrap{position:relative}#tlbox{margin-left:86px;overflow:auto hidden}#labs{position:absolute;left:0;top:0;width:86px}
 #tl{position:relative;min-width:100%;touch-action:none;user-select:none;overflow-x:clip}
@@ -109,6 +111,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <nav id="tabs" aria-label="Tools">
   <button data-tab="claude"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-4 4v-4H4z"/></svg><span>Claude</span></button>
   <button data-tab="captions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6V5h14v1M12 5v14M9 19h6"/></svg><span>Captions</span></button>
+  <button data-tab="media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M15 9h.01"/></svg><span>Media</span></button>
   <button data-tab="audio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM19 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z"/></svg><span>Audio</span></button>
   <button data-tab="effects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 6 6.5.5-5 4.2 1.6 6.3L12 16.600l-5.600 3.400L8 13.700 3 9.500 9.500 9z"/></svg><span>Effects</span></button>
   <button data-tab="template"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg><span>Template</span></button>
@@ -121,9 +124,17 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>These move all captions. Drag one in the preview to move only that one, or hold Shift to move all</span></div>
   <div id="caps"></div>
   </div>
+  <div data-tab="media">
+  <div class="pick"><button id="addmedia">Import from this PC</button><input type="file" id="medfile" accept="image/*,video/*" multiple aria-label="Picture or video files" hidden></div>
+  <p>Pictures, memes and videos to put over your clip. Drag one to the timeline or the preview, or click it to add it at the yellow line. You can also drop files here from a folder.</p>
+  <div id="medias" class="shelf"></div>
+  </div>
   <div data-tab="audio">
-  <div class="pick"><select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button></div>
-  <div class="pick"><select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden></div>
+  <div class="pick"><button id="addmus">Import audio from this PC</button><input type="file" id="musfile" accept="audio/*,video/*" multiple aria-label="Audio files" hidden></div>
+  <p>Drag a sound to the timeline, or click it to add it at the yellow line. You can also drop files here from a folder. From a video, only the sound is taken.</p>
+  <h2>Your audio</h2><div id="songs" class="shelf"></div>
+  <h2>Sound effects</h2><div id="snds" class="shelf"></div>
+  <h2>In this clip</h2>
   <div class="pick"><button id="addvol" title="Make a part of the video’s own sound louder, quieter or silent, from the yellow line. To change all of it, drag the wave up or down.">Add volume change</button></div>
   <div class="pick"><label>The video’s own sound <input type="range" id="voice" min="0" max="200" step="5"></label><span id="voicepct"></span></div><div id="sfxs"></div>
   </div>
@@ -140,7 +151,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div class="bar"><label>Line 1<input id="p0"></label><label>Line 2<input id="p1"></label><label>Creator<input id="title"></label>
   <label class="tick"><input type="checkbox" id="ad"> Show #ad (only if the campaign asks)</label></div>
   <div id="vidrow"><h2>Video</h2>
-  <div class="pick" id="vidplace" role="group" aria-label="Where the video is"><button data-by="-40">Higher</button><button data-by="40">Lower</button><button data-by="">Original place</button><span>or drag it up and down in the preview</span></div></div>
+  <div class="pick" id="vidplace" role="group" aria-label="Where the video is"><button data-by="-40">Higher</button><button data-by="40">Lower</button><button data-by="">Original place</button><span>or drag it anywhere in the preview</span></div></div>
   </div>
   <div data-tab="rules">
   <div id="warn"></div>
@@ -203,6 +214,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom, speed or color</dd>
     <dt>Drag a sound or the sound wave up or down</dt><dd>Make it louder or quieter</dd>
     <dt><kbd>Ctrl</kbd> and scroll</dt><dd>Zoom the timeline in or out. With <kbd>Shift</kbd> and scroll, move along it.</dd>
+    <dt>Drag a picture, caption or the video in the preview</dt><dd>Move it anywhere. Drag a yellow corner to change a picture’s size.</dd>
     <dt>Right click on the timeline</dt><dd>Split, cut off, delete or add something at that moment</dd>
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
     <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound or song</dd>
@@ -354,7 +366,7 @@ function drawSubs(t) {
     ctx.save()
     let [x, y] = e.pos || [540, 960]
     if (e.move) { const [x1, y1, x2, y2, , ms] = e.move, k = Math.min((t - e.a) * 1000 / ms, 1); x = x1 + (x2 - x1) * k; y = y1 + (y2 - y1) * k }
-    if (isCap(e) && (capOn < 0 || capOn == e.cap)) y += capDrag
+    if (isCap(e) && (capOn < 0 || capOn == e.cap)) { y += capDrag; x += capSide }
     let see = 1 - e.alpha
     if (e.fad) see *= Math.min(1, e.fad[0] ? (t - e.a) * 1000 / e.fad[0] : 1, e.fad[1] ? (e.z - t) * 1000 / e.fad[1] : 1)
     ctx.globalAlpha = Math.max(see, 0)
@@ -367,8 +379,9 @@ function drawSubs(t) {
     const [font, mid] = fontOf(e); ctx.font = font; ctx.textBaseline = 'alphabetic'; ctx.letterSpacing = `${e.fsp || 0}px`; ctx.lineJoin = 'round'
     const lines = [[]]
     for (const r of e.runs) r.text.split('\\N').forEach((s, i) => { if (i) lines.push([]); lines.at(-1).push({...r, text: s}) })
+    e.wide = 0
     lines.forEach((runs, k) => {
-      const w = runs.map(r => ctx.measureText(r.text).width)
+      const w = runs.map(r => ctx.measureText(r.text).width); e.wide = Math.max(e.wide, w.reduce((a, b) => a + b, 0))
       let at = x - w.reduce((a, b) => a + b, 0) / 2
       const base = y + (k - (lines.length - 1) / 2) * e.fs + mid
       const places = runs.map((r, i) => { const p = at; at += w[i]; return p })
@@ -381,7 +394,7 @@ function drawSubs(t) {
   }
 }
 // ---- where the captions are: one height for all of them (cap_y), and a caption can have its own (y)
-let capDrag = 0, capOn = -1   // how far a caption is being dragged until the server has drawn it there, and which one (-1 = all)
+let capDrag = 0, capSide = 0, capOn = -1   // how far a caption is being dragged until the server has drawn it there, and which one (-1 = all)
 const isCap = e => e.style == 'Cap' || (e.style == 'T' && e.layer == 3)
 function block(list) { const ys = list.map(e => e.pos[1]), a = Math.min(...ys), z = Math.max(...ys); return {mid: (a + z) / 2, half: (z - a + Math.max(...list.map(e => e.fs))) / 2} }
 function fitCaps(y, i = -1) {   // the tallest caption, with its round face if there is one, stays between the white bar and the bottom
@@ -391,15 +404,15 @@ function fitCaps(y, i = -1) {   // the tallest caption, with its round face if t
 }
 function capMid(i, o) {   // the middle of caption i, and of its half height, at moment o
   const on = subs.filter(e => isCap(e) && e.cap == i && (o == null || o >= e.a && o < e.z)), b = on.length && block(on.filter(e => e.a == on[0].a))
-  return b && {...b, mid: job.caps[i].y ?? seen.cap_y ?? b.mid, seen: b.mid}
+  return b && {...b, mid: job.caps[i].y ?? seen.cap_y ?? b.mid, seen: b.mid, x: on[0].pos[0], wide: Math.max(...on.map(e => e.wide || 1080))}
 }
 function capsUnder(ev) {   // the caption on screen now under the pointer's height; the last one is drawn on top
-  const y = at(ev)[1], o = now()
-  for (let i = job.caps.length - 1; i >= 0; i--) { const b = capMid(i, o); if (b && Math.abs(y - b.seen) < b.half + 25) return {i, mid: b.mid} }
+  const [x, y] = at(ev), o = now()
+  for (let i = job.caps.length - 1; i >= 0; i--) { const b = capMid(i, o); if (b && Math.abs(y - b.seen) < b.half + 25 && Math.abs(x - b.x) < b.wide / 2 + 40) return {i, mid: b.mid, x: b.x} }
   return null
 }
-const moveCap = (i, y) => edit(() => { job.caps[i].y = Math.round(y); sel = {row: 'caps', i} })
-const moveCaps = y => edit(() => { y == null ? delete job.cap_y : job.cap_y = Math.round(y); for (const c of job.caps) delete c.y })
+const moveCap = (i, y, x) => edit(() => { const c = job.caps[i]; c.y = Math.round(y); if (x != null) c.x = Math.round(x); sel = {row: 'caps', i} })
+const moveCaps = (y, x) => edit(() => { y == null ? (delete job.cap_y, delete job.cap_x) : job.cap_y = Math.round(y); if (x != null) job.cap_x = Math.round(x); for (const c of job.caps) { delete c.y; if (y == null || x != null) delete c.x } })
 const MARK = '0000E6'   // the renderer's circle red
 let markDrag = [0, 0]   // shortcut: two circles on screen at once both follow the pointer until it is let go, then only the dragged one has moved
 function at(ev) { const r = $('cv').getBoundingClientRect(), k = Math.min(r.width / 1080, r.height / 1920); return [(ev.clientX - r.left - (r.width - 1080 * k) / 2) / k, (ev.clientY - r.top - (r.height - 1920 * k) / 2) / k] }
@@ -417,51 +430,101 @@ function dragMark(ev, i) {
   }
   s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
 }
-// ---- where the video is: moved up or down as a whole. Clips with a facecam fill the screen, so theirs stays
-let vidDrag = 0
+// ---- where the video is: moved as a whole. Clips with a facecam fill the screen, so theirs stays
+let vidDrag = 0, vidSide = 0
+const fitSide = x => 2 * Math.round(Math.min(Math.max(x, -880), 880) / 2)   // same limits as slide_of() in the renderer
 const fitVid = y => 2 * Math.round(Math.min(Math.max(y, 200 - seen.keep), 1720 - seen.bar) / 2)   // same limits as move_of() in the renderer
-function vidUnder(ev) { const y = at(ev)[1], top = seen.bar + seen.vid_y; return !job.cam && y > Math.max(top, seen.bar) && y < top + seen.keep }
-const moveVid = y => edit(() => { fitVid(y) ? job.vid_y = fitVid(y) : delete job.vid_y })
+function vidUnder(ev) { const [x, y] = at(ev), top = seen.bar + seen.vid_y; return !job.cam && x > seen.vid_x && x < seen.vid_x + 1080 && y > Math.max(top, seen.bar) && y < top + seen.keep }
+const moveVid = (y, x = seen.vid_x) => edit(() => { fitVid(y) ? job.vid_y = fitVid(y) : delete job.vid_y; fitSide(x) ? job.vid_x = fitSide(x) : delete job.vid_x })
 function dragVid(ev) {
-  const s = $('screen'), y0 = at(ev)[1], from = seen.vid_y
+  const s = $('screen'), [x0, y0] = at(ev), from = seen.vid_y, fromX = seen.vid_x
   held = now(); pause(); s.setPointerCapture(ev.pointerId)
   const move = m => {
-    const d = at(m)[1] - y0
-    if (Math.abs(d) < 8 && !vidDrag) return   // a click
+    const [x, y] = at(m), d = y - y0, dx = x - x0
+    if (Math.hypot(d, dx) < 8 && !vidDrag && !vidSide) return   // a click
     $('exact').hidden = true
     vidDrag = (Math.abs(from + d) < 15 ? 0 : fitVid(from + d)) - from   // snaps to its original place
+    vidSide = (Math.abs(fromX + dx) < 15 ? 0 : fitSide(fromX + dx)) - fromX
   }
   const stop = async e => {
     s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', stop)
-    if (e.type == 'pointerup' && vidDrag) await moveVid(from + vidDrag)
-    vidDrag = 0
+    if (e.type == 'pointerup' && (vidDrag || vidSide)) await moveVid(from + vidDrag, fromX + vidSide)
+    vidDrag = vidSide = 0
   }
   s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
 }
-$('vidplace').onclick = e => { const by = e.target.dataset.by; if (by != null) moveVid(by ? seen.vid_y + +by : 0) }
+$('vidplace').onclick = e => { const by = e.target.dataset.by; if (by != null) by ? moveVid(seen.vid_y + +by) : moveVid(0, 0) }
 const spots = {high: () => fitCaps(0), middle: () => fitCaps(960), low: () => fitCaps(1420)}
 $('place').onclick = e => { const to = e.target.dataset.to; if (to != null) moveCaps(to ? spots[to]() : null) }
-$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && capsUnder(e) ? 'ns-resize' : seen && vidUnder(e) ? 'grab' : ''
+// ---- pictures and videos over the clip: [start, end, name, middle x, middle y, width, volume, where in the video it starts]
+const library = name => '/library/' + encodeURIComponent(name), pictures = {}
+let mediaDrag = null   // {i, box: [x, y, width]} until the server has it
+const mediaBox = i => mediaDrag?.i == i ? mediaDrag.box : job.media[i].slice(3, 6)
+const mediaHigh = (i, w) => { const k = setup.media[job.media[i][2]]; return k ? w * k.h / k.w : w }
+function drawMedia(o) {
+  (job.media || []).forEach((m, i) => {
+    const a = toOut(m[0]), on = o >= a && o < toOut(m[1]), k = setup.media[m[2]], key = `m${i} ${m[2]}`
+    if (!on || !k) return extra[key]?.pause()
+    const [x, y, w] = mediaBox(i), h = mediaHigh(i, w), v = k.secs ? side(library(m[2]), (m[7] + o - a) % k.secs, key, true) : pictures[m[2]] ||= Object.assign(new Image(), {src: library(m[2])})
+    if (k.secs ? v.readyState > 1 : v.complete && v.naturalWidth) ctx.drawImage(v, x - w / 2, y - h / 2, w, h)
+  })
+}
+const mediaOn = i => { const m = job.media[i], o = now(); return m && o >= toOut(m[0]) && o < toOut(m[1]) }
+const corners4 = i => { const [x, y, w] = mediaBox(i), h = mediaHigh(i, w); return [-1, 1].flatMap(a => [-1, 1].map(b => [Math.min(Math.max(x + a * w / 2, 14), 1066), Math.min(Math.max(y + b * h / 2, 14), 1906)])) }
+function drawFrame() {   // the yellow frame with corners around the selected one; only here, never in the render
+  if (playing || sel?.row != 'media' || !mediaOn(sel.i)) return
+  const [x, y, w] = mediaBox(sel.i), h = mediaHigh(sel.i, w)
+  ctx.strokeStyle = ctx.fillStyle = '#ffd23f'; ctx.lineWidth = 5; ctx.strokeRect(x - w / 2, y - h / 2, w, h)
+  for (const [cx, cy] of corners4(sel.i)) { ctx.beginPath(); ctx.arc(cx, cy, 16, 0, 7); ctx.fill() }
+}
+function mediaUnder(ev, only) {   // {i, corner}: the selected one first, then the one drawn on top
+  const [x, y] = at(ev)
+  if (sel?.row == 'media' && mediaOn(sel.i) && corners4(sel.i).some(([a, b]) => Math.hypot(x - a, y - b) < 45)) return {i: sel.i, corner: true}
+  const inside = i => { const [mx, my, w] = mediaBox(i); return mediaOn(i) && Math.abs(x - mx) < w / 2 && Math.abs(y - my) < mediaHigh(i, w) / 2 }
+  if (sel?.row == 'media' && inside(sel.i)) return {i: sel.i}
+  const i = only ? -1 : (job.media || []).findLastIndex((_, i) => inside(i))
+  return i < 0 ? null : {i}
+}
+function dragMedia(ev, {i, corner}) {
+  const s = $('screen'), [x0, y0] = at(ev), [mx, my, w] = job.media[i].slice(3, 6), far = Math.hypot(x0 - mx, y0 - my) || 1
+  held = now(); pause(); s.setPointerCapture(ev.pointerId); sel = {row: 'media', i}; draw(); openTab('media')
+  const snap = (v, to) => Math.abs(v - to) < 15 ? to : Math.round(v)
+  const move = m => {
+    const [x, y] = at(m)
+    if (!mediaDrag && Math.hypot(x - x0, y - y0) < 8) return   // a click
+    $('exact').hidden = true
+    mediaDrag = {i, box: corner ? [mx, my, Math.round(Math.min(Math.max(w * Math.hypot(x - mx, y - my) / far, 80), 2160))] : [snap(Math.min(Math.max(mx + x - x0, 0), 1080), 540), snap(Math.min(Math.max(my + y - y0, 0), 1920), 960), w]}
+  }
+  const stop = async e => {
+    s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', stop)
+    if (e.type == 'pointerup' && mediaDrag) await edit(() => { job.media[i].splice(3, 3, ...mediaDrag.box) })
+    mediaDrag = null
+  }
+  s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
+}
+$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && mediaUnder(e, true)?.corner ? 'nwse-resize' : seen && (mediaUnder(e, true) || capsUnder(e) || mediaUnder(e)) ? 'move' : seen && vidUnder(e) ? 'grab' : ''
 $('screen').onpointerdown = ev => {
   const m = !ev.button && seen && !busy() ? markUnder(ev) : -1
   if (m >= 0) return dragMark(ev, m)
-  const c = !ev.button && seen && !capDrag && capsUnder(ev), s = $('screen')
-  if (!c && !ev.button && seen && !capDrag && !vidDrag && vidUnder(ev) && !busy()) return dragVid(ev)
-  if (!c || busy()) return
-  const y0 = at(ev)[1]
+  if (ev.button || !seen || capDrag || capSide || vidDrag || vidSide || mediaDrag || busy()) return
+  const mine = mediaUnder(ev, true), c = !mine && capsUnder(ev), s = $('screen'), other = mine || !c && mediaUnder(ev)
+  if (other) return dragMedia(ev, other)
+  if (!c) return vidUnder(ev) ? dragVid(ev) : undefined
+  const [x0, y0] = at(ev)
   held = now(); pause(); s.setPointerCapture(ev.pointerId)
-  const move = m => { $('exact').hidden = true; const d = at(m)[1] - y0; capOn = m.shiftKey ? -1 : c.i; capDrag = Math.abs(d) < 8 ? 0 : fitCaps(c.mid + d, capOn) - c.mid }
+  const move = m => { const [x, y] = at(m), dx = x - x0, dy = y - y0; if (!capDrag && !capSide && Math.hypot(dx, dy) < 8) return; $('exact').hidden = true; capOn = m.shiftKey ? -1 : c.i; capDrag = Math.abs(dy) < 8 ? 0 : fitCaps(c.mid + dy, capOn) - c.mid; const to = Math.min(Math.max(c.x + dx, 60), 1020); capSide = (Math.abs(to - 540) < 15 ? 540 : to) - c.x }
   const stop = async () => {
     s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', cancel)
-    if (capDrag) await (capOn < 0 ? moveCaps(c.mid + capDrag) : moveCap(c.i, c.mid + capDrag))
-    capDrag = 0
+    if (capDrag || capSide) await (capOn < 0 ? moveCaps : (y, x) => moveCap(c.i, y, x))(c.mid + capDrag, capSide ? c.x + capSide : null)
+    capDrag = capSide = 0
   }
-  const cancel = () => { capDrag = 0; stop() }
+  const cancel = () => { capDrag = capSide = 0; stop() }
   s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', cancel)
 }
-function side(file, at, keep) {   // friends' cameras and round faces: a second muted video held at the right moment
-  const v = extra[keep] ||= Object.assign(document.createElement('video'), {muted: true, preload: 'auto', src: media(file)})
-  if (Math.abs(v.currentTime - at) > (playing ? .3 : .03) && !v.seeking) v.currentTime = at
+function side(file, at, keep, loop = false) {   // friends' cameras and round faces: a second muted video held at the right moment
+  const v = extra[keep] ||= Object.assign(document.createElement('video'), {muted: true, preload: 'auto', loop, src: loop ? file : media(file)})
+  if (playing && loop && v.paused) v.play().catch(() => {})
+  if (Math.min(Math.abs(v.currentTime - at), loop ? Math.max(v.duration - Math.abs(v.currentTime - at), 0) || 9 : 9e9) > (playing ? .3 : .03) && !v.seeking) v.currentTime = at
   return v
 }
 function fit([x, y, w, h], W, H) { const [a, b] = w * H / W <= h ? [w, w * H / W] : [h * W / H, h]; return [x + (w - a) / 2, y + (h - b) / 2, a, b] }
@@ -481,7 +544,7 @@ function paint() {
   if (!seen) return
   const o = now(), t = toSrc(o)
   if (playing) follow(o)
-  $('head').style.left = o / total() * 100 + '%'; follow(o)
+  $('head').style.left = o / total() * 100 + '%'; keepInView(o)
   const time = `${fmt(o)} / ${fmt(total())}`
   if ($('clock').textContent != time) { $('clock').textContent = time; Object.assign($('ruler'), {ariaValueNow: o.toFixed(1), ariaValueText: fmt(o)}) }
   if (video.readyState > 1) shown = video.src
@@ -496,7 +559,7 @@ function paint() {
     pic(video, [(video.videoWidth - gw) * box.gx, gy, gw, sh - gy], 0, bar + box.h, 1080, gh)
   } else {
     ctx.save(); ctx.beginPath(); ctx.rect(0, bar, 1080, 1920); ctx.clip()   // moved up, it goes behind the white bar
-    pic(video, near(bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920)), 0, bar + seen.vid_y + vidDrag, 1080, seen.keep)
+    pic(video, near(bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920)), seen.vid_x + vidSide, bar + seen.vid_y + vidDrag, 1080, seen.keep)
     ctx.restore()
   }
   if (!isPov()) {
@@ -506,14 +569,17 @@ function paint() {
     if (who?.face) {
       const [f, at, cam] = who.face, top = subs.filter(e => e.layer == 3 && e.cap == job.caps.indexOf(c) && o >= e.a && o < e.z).map(e => e.pos[1])
       if (top.length) {
+        const mx = (c.x ?? job.cap_x ?? 540) + (capOn < 0 || capOn == job.caps.indexOf(c) ? capSide : 0)
         const y = Math.min(...top) - 140 + (capOn < 0 || capOn == job.caps.indexOf(c) ? capDrag : 0)
-        ctx.save(); ctx.beginPath(); ctx.arc(540, y, 85, 0, 7); ctx.save(); ctx.clip(); pic(side(f, at, 'f' + c.who), fit(cam, 180, 180), 450, y - 90, 180, 180); ctx.restore()
+        ctx.save(); ctx.beginPath(); ctx.arc(mx, y, 85, 0, 7); ctx.save(); ctx.clip(); pic(side(f, at, 'f' + c.who), fit(cam, 180, 180), mx - 90, y - 90, 180, 180); ctx.restore()
         ctx.lineWidth = 10; ctx.strokeStyle = '#' + who.color; ctx.stroke(); ctx.restore()
       }
     }
   }
   if (job.bw?.some(inside)) grey()
+  drawMedia(o)
   drawSubs(o)
+  drawFrame(o)
   if ($('play').textContent != (playing ? 'Pause' : 'Play')) $('play').textContent = playing ? 'Pause' : 'Play'
   document.querySelectorAll('#caps .row').forEach((r, i) => { const c = job.caps[i]; r.classList.toggle('now', !!c && t >= start(c) && t < c.end) })
 }
@@ -522,7 +588,7 @@ function paint() {
 let seg = 0
 const ac = new AudioContext(), bufs = {}, isSong = s => s[1].startsWith('song-')
 let singing = {}   // what sounds now: started, stopped and kept in time by sing()
-const known = (row, s) => row == 'music' ? {url: '/music/' + encodeURIComponent(s[1]), lead: 0, vol: 1} : {url: '/sfx/' + s[1], ...setup.sfx[s[1]]}
+const known = (row, s) => row == 'media' ? {url: library(s[1]), lead: 0, vol: 1} : row == 'music' ? {url: '/music/' + encodeURIComponent(s[1]), lead: 0, vol: 1} : {url: '/sfx/' + s[1], ...setup.sfx[s[1]]}
 function heardOf(row, s) {   // the decoded sound and how long it is, or nothing while it loads
   const k = known(row, s), b = bufs[k.url]
   if (!b) { bufs[k.url] = {}; loadSound(k.url).then(() => job && draw(), () => say(`This sound cannot be played: ${s[1]}`, true)) }
@@ -536,7 +602,7 @@ function span(row, s) {   // where a sound plays, in seconds of the finished cli
 }
 function hush() { for (const x of Object.values(singing)) x.src.stop(); singing = {} }
 function sing(o) {
-  for (const {row, i, s} of allSounds()) {
+  for (const {row, i, s} of [...allSounds(), ...(job.media || []).flatMap((m, i) => setup.media[m[2]]?.sound ? [{row: 'media', i, s: [m[0], m[2], m[6], toOut(m[1]) - toOut(m[0]), m[7]]}] : [])]) {
     const key = row + i, h = heardOf(row, s), {a, z} = span(row, s), on = h && o >= a && o < z - .01, was = singing[key]
     if (was && (!on || Math.abs(ac.currentTime - was.at - (o - a)) > .35)) { was.src.stop(); delete singing[key] }
     if (!on || singing[key]) continue
@@ -632,7 +698,7 @@ function recut(next) {   // other pieces of the video. What sits on footage that
   for (const c of job.caps) { const a = start(c), to = sooner(a, c.end); if (to < a) c.lines.forEach(l => l[2] = l[2].map(t => t <= first + .01 ? to : t)); c.end = later(c.end) }
   if (job.sfx) job.sfx = job.sfx.filter(s => isSong(s) || stays(s[0]))
   if (job.flashes) job.flashes = job.flashes.filter(f => stays(f[0]))
-  for (const row of ['big', 'zooms', 'marks', 'bw', 'vol', 'notes', 'speed']) if (job[row]) {
+  for (const row of ['big', 'zooms', 'marks', 'bw', 'vol', 'notes', 'speed', 'media']) if (job[row]) {
     job[row] = job[row].filter(w => kept(w[0], w[1] ?? last))
     if (row != 'speed') for (const w of job[row]) if (w[1] != null) { w[0] = sooner(w[0], w[1]); w[1] = later(w[1]) }
   }
@@ -660,12 +726,13 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
+const ROWS = {media: 'Media', segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
 function rowsNow() { const used = new Set(['segs', 'vol', ...items().map(it => it.lane || it.row)]); return Object.keys(ROWS).filter(r => used.has(r)) }   // only rows with something on them
 const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
 function items() {
   return [
     ...job.segs.map(([a, z], i) => ({row: 'segs', i, a, z, name: `video ${i + 1}`, colour: 'none'})),
+    ...(job.media || []).map((m, i) => ({row: 'media', i, a: m[0], z: m[1], name: m[2].replace(/\.\w+$/, ''), colour: '#0e7490'})),
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
     ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
@@ -697,7 +764,7 @@ addEventListener('wheel', e => {   // Ctrl and scroll never makes the whole app 
   zoomTo(zoomed * Math.exp(-e.deltaY * .0022), Math.max(e.clientX - $('tlbox').getBoundingClientRect().left, 0))
 }, {passive: false})
 let lineAt = 0
-function follow(o) {   // the yellow line moved out of sight: go with it, but not while the mouse holds something
+function keepInView(o) {   // the yellow line moved out of sight: go with it, but not while the mouse holds something
   const box = $('tlbox'), x = o / total() * $('tl').clientWidth
   if (o != lineAt && zoomed > 1 && !$('tl').matches(':active') && (x < box.scrollLeft || x > box.scrollLeft + box.clientWidth - 4)) box.scrollLeft = x - box.clientWidth * .1
   lineAt = o
@@ -733,11 +800,11 @@ function draw() {
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (it.row == 'sfx' || it.row == 'music') { e.append(el('b', 'lvl', {top: loudAt(job[it.row][it.i][2] ?? 1) * 100 + '%'})); e.title += '. Drag up or down for the volume' }
     if (z) e.append(el('i', '', {}))
-    if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
+    if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests', 'media'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = ev => {
       if (it.row == 'segs' && ev.detail) { pause(); const r = tl.getBoundingClientRect(); seek((ev.clientX - r.left) / r.width * total()) }   // the row is full: a click also moves the yellow line
-      if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); if (it.row == 'caps') openTab('captions'); if (it.row == 'sfx' || it.row == 'music') openTab('audio'); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) }
+      if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); if (it.row == 'caps') openTab('captions'); if (it.row == 'sfx' || it.row == 'music') openTab('audio'); if (it.row == 'media') openTab('media'); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) }
     }
     e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (it.row == 'segs') { pause(); pull(it.i, d, ev.shiftKey || 'from') } else if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
     tl.append(e)
@@ -826,7 +893,7 @@ function picked(el) {
   if (it.row == 'caps') {
     const c = job.caps[it.i], b = capMid(it.i), add = (name, go) => { const x = el('button', '', {marginLeft: '4px'}, name); x.dataset.key = `picked.${name}`; x.onclick = go; p.append(x) }
     if (b) for (const [name, by] of [['Higher', -40], ['Lower', 40]]) add(name, () => moveCap(it.i, fitCaps(b.mid + by, it.i)))
-    if (c.y != null) add('Back with the others', () => edit(() => { delete c.y }))
+    if (c.y != null || c.x != null) add('Back with the others', () => edit(() => { delete c.y; delete c.x }))
   }
   if (it.row == 'vol') loud(job.vol[it.i][2], v => { job.vol[it.i][2] = v })
   if (it.row == 'speed') {
@@ -837,6 +904,12 @@ function picked(el) {
   if (it.row == 'notes') {
     const v = el('input', '', {}); v.value = it.name; v.setAttribute('aria-label', 'Story note'); v.dataset.key = 'picked'
     v.onchange = () => edit(() => { if (v.value.trim()) job.notes[it.i][2] = v.value.trim() }); p.append(v)
+  }
+  if (it.row == 'media') {
+    const m = job.media[it.i], v = el('input', '', {width: '120px', verticalAlign: 'middle'})
+    Object.assign(v, {type: 'range', min: 80, max: 2160, step: 20, value: m[5]}); v.setAttribute('aria-label', 'Size'); v.dataset.key = 'picked.size'
+    v.oninput = () => { mediaDrag = {i: it.i, box: [m[3], m[4], +v.value]} }; v.onchange = async () => { await edit(() => { m[5] = +v.value }); mediaDrag = null }
+    p.append('Size ', v); if (setup.media[m[2]]?.sound) { p.append('  Volume '); loud(m[6], n => { m[6] = n }) }
   }
   if (it.row == 'marks') p.append('Drag the circle in the preview to move it')
   if (it.row == 'zooms') {
@@ -887,7 +960,12 @@ function move(it, d, edge) {   // d in seconds of the finished clip
     return
   }
   if (!it.z) { job[it.row][it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
-  if (edge == 'from') { job[it.row][it.i][0] = Math.max(Math.min(put(it.a), round(it.z - .2)), 0); return }
+  if (edge == 'from') {
+    const w = job[it.row][it.i], was = toOut(w[0]), secs = it.row == 'media' && setup.media[w[2]]?.secs
+    w[0] = Math.max(Math.min(put(it.a), round(it.z - .2)), 0)
+    if (secs) w[7] = round(((w[7] + toOut(w[0]) - was) % secs + secs) % secs)   // the rest of a video stays where it was
+    return
+  }
   if (edge) {
     const min = it.row == 'caps' ? Math.max(...job.caps[it.i].lines.flatMap(l => l[2])) + .1 : it.a + .2, z = round(Math.max(put(it.z), min))
     if (it.row == 'caps') job.caps[it.i].end = z; else job[it.row][it.i][1] = z
@@ -1027,7 +1105,6 @@ $('redoedit').onclick = async () => {
 }
 for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v], ['title', v => job.title = v]]) $(id).onchange = () => edit(() => set($(id).value.trim()))
 $('ad').onchange = () => edit(() => { $('ad').checked ? job.ad = true : delete job.ad })
-$('addsfx').onclick = () => edit(() => { (job.sfx ||= []).push([round(toSrc(now())), $('snd').value]); sel = {row: 'sfx', i: job.sfx.length - 1} })
 function split() {
   if (!sel || sel.row == 'segs') {
     const t = round(toSrc(now())), i = job.segs.findIndex(([a, b]) => t > a + .1 && t < b - .1)
@@ -1047,24 +1124,71 @@ const setVoice = v => { v == 1 ? delete job.voice : job.voice = v }
 $('voice').onchange = () => edit(() => setVoice($('voice').value / 100))
 $('addvol').onclick = () => edit(() => { const a = round(toSrc(Math.min(now(), total() - .5))); (job.vol ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total()))), .3]); sel = {row: 'vol', i: job.vol.length - 1} })
 $('baron').onchange = () => edit(() => { $('baron').checked ? delete job.no_bar : job.no_bar = true })
-function songList(files, want) { $('mus').replaceChildren(...files.map(f => new Option(f.replace(/\.mp3$/, ''), f)), new Option('From this PC…', '')); $('mus').value = want ?? files[0] ?? '' }
-async function addSong(file) {
+function shelf() {   // what can be put on the timeline: drag it there, or click it
+  const chip = (kind, name, label) => {
+    const b = document.createElement('button'); b.draggable = true; b.title = label; b.append(label); b.dataset.key = `shelf.${kind}.${name}`
+    b.onclick = () => put({kind, name}); b.ondragstart = e => { carried = {kind, name}; e.dataTransfer.setData('text/plain', label); e.dataTransfer.effectAllowed = 'copy' }; b.ondragend = () => carried = null
+    return b
+  }
+  const plain = f => f.replace(/\.\w+$/, '')
+  $('songs').replaceChildren(...setup.music.map(f => chip('music', f, plain(f)))); if (!setup.music.length) $('songs').append('Nothing yet. Import a song or a sound.')
+  $('snds').replaceChildren(...Object.keys(setup.sfx).map(k => chip('sfx', k, k)))
+  $('medias').replaceChildren(...Object.entries(setup.media).reverse().map(([f, m]) => {   // the newest first
+    const b = chip('media', f, plain(f)); b.prepend(Object.assign(document.createElement(m.secs ? 'video' : 'img'), m.secs ? {src: library(f) + '#t=0.1', preload: 'metadata', muted: true} : {src: library(f), alt: '', loading: 'lazy'})); return b
+  }))
+}
+let carried = null
+function put({kind, name}, o = now(), spot) {   // o: seconds of the finished clip
+  if (busy()) return
+  o = Math.min(Math.max(o, 0), total() - .1)
+  if (kind == 'music') return addSong(name, o)
+  if (kind == 'sfx') return edit(() => { (job.sfx ||= []).push([round(toSrc(o)), name]); sel = {row: 'sfx', i: job.sfx.length - 1} })
+  const m = setup.media[name], w = Math.min(700, Math.round(1100 * m.w / m.h)), a = Math.min(o, total() - .3)
+  return edit(() => { (job.media ||= []).push([round(toSrc(a)), round(toSrc(Math.min(a + (m.secs || 3), total()))), name, ...(spot || [540, 960]).map(Math.round), Math.max(w, 80), 1, 0]); sel = {row: 'media', i: job.media.length - 1} })
+}
+async function addSong(file, o) {
   try { if (!bufs['/music/' + encodeURIComponent(file)]?.buffer) await loadSound('/music/' + encodeURIComponent(file)) } catch { return say('This song cannot be played', true) }
-  const o = now() > total() - .5 ? 0 : now(), {body} = heardOf('music', ['', file])
-  await edit(() => { (job.music ||= []).push([round(toSrc(o)), file, .3, round(Math.min(body, total() - o)), 0]); sel = {row: 'music', i: job.music.length - 1} })
+  if (o > total() - .5) o = 0
+  const {body} = heardOf('music', ['', file])
+  await edit(() => { (job.music ||= []).push([round(toSrc(o)), file, 1, round(Math.min(body, total() - o)), 0]); sel = {row: 'music', i: job.music.length - 1} })
 }
-$('addmus').onclick = () => { pause(); $('mus').value ? addSong($('mus').value) : $('musfile').click() }
-$('musfile').onchange = async () => {
-  const f = $('musfile').files[0]; $('musfile').value = ''
-  if (!f || busy()) return
-  if (f.size > 200e6) return say('This file is too big. Use one under 200 MB.', true)
-  $('addmus').disabled = true; say('Adding the music…')
-  try {
-    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(r.error); r.readAsDataURL(f) })
-    const d = await api('/api/music', {name: f.name, data}); songList(d.music, d.file); await addSong(d.file)
-  } catch (e) { say(e.message, true) }
-  $('addmus').disabled = false
+async function bring(files, audio, where) {   // copies of the user's files; where: [seconds, spot] when they were dropped on the clip
+  if (busy()) return
+  let done = 0
+  for (const f of files) {
+    const sound = audio || f.type.startsWith('audio/')
+    if (f.size > 200e6) { say(`${f.name} is too big. Use a file under 200 MB.`, true); return }
+    say(`Adding ${f.name}…`)
+    try {
+      const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1] || ''); r.onerror = () => no(r.error); r.readAsDataURL(f) })
+      const d = await api(sound ? '/api/music' : '/api/media', {name: f.name, data})
+      if (sound) setup.music = d.music; else setup.media = d.media
+      shelf(); done++
+      if (where) await put({kind: sound ? 'music' : 'media', name: d.file}, ...where)
+      else { openTab(sound ? 'audio' : 'media'); say('Added. Drag it to the timeline, or click it.') }
+    } catch (e) { return say(e.message, true) }
+  }
 }
+for (const [button, input, audio] of [['addmus', 'musfile', true], ['addmedia', 'medfile', false]]) {
+  $(button).onclick = () => { pause(); $(input).click() }
+  $(input).onchange = () => { const files = [...$(input).files]; $(input).value = ''; bring(files, audio) }
+}
+const dropOn = e => seen && (e.target.closest?.('#tlwrap') || e.target.closest?.('#screen'))
+addEventListener('dragover', e => {   // also stops the browser from opening a dropped file in place of the app
+  const files = e.dataTransfer.types.includes('Files'); if (!files && !carried) return
+  e.preventDefault(); const on = dropOn(e); e.dataTransfer.dropEffect = files && seen || on ? 'copy' : 'none'
+  for (const id of ['tlwrap', 'screen']) $(id).classList.toggle('dropping', on?.id == id)
+})
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.querySelectorAll('.dropping').forEach(x => x.classList.remove('dropping')) })
+addEventListener('drop', e => {
+  const files = [...e.dataTransfer.files], thing = carried, on = dropOn(e); if (!files.length && !thing) return
+  e.preventDefault(); carried = null; document.querySelectorAll('.dropping').forEach(x => x.classList.remove('dropping'))
+  if (!seen || document.querySelector('dialog[open]')) return
+  const r = $('tl').getBoundingClientRect(), where = on && (on.id == 'screen' ? [now(), at(e)] : [Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * total()])
+  pause(); if (where && on.id != 'screen') seek(where[0])
+  if (files.length) bring(files, !on && !$('songs').closest('[data-tab]').hidden, where)
+  else if (where) put(thing, ...where)
+})
 $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
 $('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
 $('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
@@ -1326,8 +1450,7 @@ async function clipList(want) {
 ;(async () => {
   const s = setup = await api('/api/setup')
   for (const [k, v] of Object.entries(s.styles)) $('look').add(new Option(v.label, k))
-  for (const k of Object.keys(s.sfx)) $('snd').add(new Option(k, k))
-  songList(s.music)
+  shelf()
   if (s.packed) { $('setbtn').hidden = false; settings().catch(() => {}) }
   await clipList(new URLSearchParams(location.search).get('clip'))
   $('font').add(new Option('From template', ''))

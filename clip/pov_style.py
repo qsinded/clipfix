@@ -45,6 +45,7 @@ if os.path.isfile(SFX_DIR + "sounds.json"):   # Clip Fixer's download: sounds of
         if f.lower().endswith((".mp3", ".wav", ".m4a", ".ogg")) and name and name not in SFX and f not in [v[0] for v in SFX.values()]:
             SFX[name] = (f, 0.0, 0.6)
 MUSIC = SFX_DIR + "music/"   # songs added in Clip Fixer
+MEDIA = SFX_DIR + "media/"   # pictures and videos (memes) added in Clip Fixer; media.json says how big and long they are
 # small facecams are blown up 2-3x: remove the stream's compression blocks first (plain filters, no AI)
 DEBLOCK = "deblock=filter=strong:block=8:alpha=0.14:beta=0.09:gamma=0.08:delta=0.06,nlmeans=s=3.5:p=5:r=7"
 STYLES = os.environ.get("CLIP_STYLES") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "styles")   # one file per look: fonts, colours, sizes, and the rules for using it
@@ -234,6 +235,7 @@ def build(job):
         hs = [keys[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
         y, t0, t1 = c.get("y", job.get("cap_y", CAP_Y)) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
         glow = next((keys[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
+        x = c.get("x", job.get("cap_x", 540))
         for (s, text, st), h in zip(c["lines"], hs):
             font, size, _, sp = keys[s]
             bold = 1
@@ -242,7 +244,7 @@ def build(job):
                 size, sp = round(min(size * FONTS[font]["cap"] / new["cap"], (1000 / len(text) - 2) / new["up"])), 2
                 font = job["font"]
             body = words(text, [o(x) for x in st], t0)
-            base = f"\\pos(540,{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b{bold}\\fad(0,180)"
+            base = f"\\pos({x},{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b{bold}\\fad(0,180)"
             if s == "gold":
                 base += "\\i1"
             add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}", n)
@@ -270,6 +272,35 @@ def bar_of(job):
 def keep_of(job):
     """Source rows shown under the bar."""
     return job.get("keep", 1920 if job.get("look") in PICTURED else KEEP) if bar_of(job) else 1920
+
+
+def slide_of(job):
+    """How far to the right the picture is moved, by the same rules as move_of()."""
+    return 0 if job.get("cam") else round(min(max(job.get("vid_x", 0), -880), 880) / 2) * 2
+
+
+def media():
+    """The pictures and videos that can be laid over a clip: name -> w, h, secs (0 for a picture), sound."""
+    try:
+        with open(MEDIA + "media.json", encoding="utf8") as f:
+            return {k: v for k, v in json.load(f).items() if os.path.isfile(MEDIA + k)}
+    except OSError:
+        return {}
+
+
+def overlays(job, first, last, done):
+    """(ffmpeg inputs, filters) that lay "media" over [last], ending in [done]. An item is [start, end, name, middle x, middle y, width, volume, offset];
+    a video that is shown longer than it lasts starts over."""
+    inputs, f, segs, known, rows = [], "", play(job), media(), job.get("media", [])
+    for k, (a, b, name, x, y, w, _, off) in enumerate(rows):
+        t0, t1, m = out_time(segs, a), out_time(segs, b), known[name]
+        w, h, out = round(w / 2) * 2, round(w * m["h"] / m["w"] / 2) * 2, done if k == len(rows) - 1 else f"m{k}"
+        off = off % m["secs"] if m["secs"] else 0
+        inputs += [*(["-stream_loop", "-1"] if m["secs"] else ["-loop", "1", "-framerate", "30"]), "-t", f"{off + t1 - t0 + 0.1:.3f}", "-i", MEDIA + name]
+        f += (f"[{first + k}:v]trim={off:.3f},setpts=PTS-STARTPTS+{t0:.3f}/TB,scale={w}:{max(h, 2)}:flags=lanczos,setsar=1[q{first + k}];"
+              f"[{last}][q{first + k}]overlay={round(x - w / 2)}:{round(y - h / 2)}:eof_action=pass:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'[{out}];")
+        last = out
+    return inputs, f
 
 
 def move_of(job):
@@ -305,7 +336,8 @@ def sounds(job, first):
     """(ffmpeg inputs, filters) for the sfx and music, as [s0], [s1]... Both are [t, name, gain, length, offset]; the last three are optional.
     Length and offset are seconds of the sound itself; one that is longer than its file starts over."""
     rows = [(SFX_DIR + SFX[s[1]][0], *SFX[s[1]][1:], s) for s in job.get("sfx", [])] + [(MUSIC + s[1], 0, 1, s) for s in job.get("music", [])]
-    inputs, f, segs = [], "", play(job)
+    inputs, f, segs, known = [], "", play(job), media() if job.get("media") else {}
+    rows += [(MEDIA + m[2], 0, 1, [m[0], m[2], m[6], out_time(segs, m[1]) - out_time(segs, m[0]), m[7] % known[m[2]]["secs"]]) for m in job.get("media", []) if known[m[2]]["sound"] and m[6]]
     for k, (file, lead, vol, s) in enumerate(rows):
         gain, length, offset = [*s[2:], *(1, None, 0)[len(s) - 2:]]
         cut = f"aloop=loop=-1:size=2147483647,atrim={offset}:{offset + length:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(length - 0.04, 0):.3f}:d=0.04," if length else ""
@@ -355,22 +387,24 @@ def main(jobfile, out, sound_only=False):
         whole = "" if top else ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"   # no bar: the picture fills the screen
         if not cam:
             move = move_of(job)
-            up, down = max(-move, 0), max(move, 0)
-            shift = f",crop=1080:{min(keep - up, 1920 - top - down)}:0:{up}" if move or keep > 1920 - top else ""
+            up, down, slide = max(-move, 0), max(move, 0), slide_of(job)
+            shift = f",crop={1080 - abs(slide)}:{min(keep - up, 1920 - top - down)}:{max(-slide, 0)}:{up}" if move or slide or keep > 1920 - top else ""
             for n, s, e, z, name in bits:
                 close = f"{whole},crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else whole or f",crop=1080:{keep}:0:0"
-                view = f"{close}{shift},pad=1080:1920:0:{top + down}:black" if i < len(job["segs"]) else ""
+                view = f"{close}{shift},pad=1080:1920:{max(slide, 0)}:{top + down}:black" if i < len(job["segs"]) else ""
                 f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{pace(s, e)}{view},setsar=1[{name}];"
         if len(bits) > 1:
             f += "".join(f"[{x[4]}]" for x in bits) + f"concat=n={len(bits)}:v=1:a=0[v{i}];"
     n = range(len(parts))
     f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
     if not sound_only:
-        f += f"[cv]{grey(job)}tpad=stop_mode=clone:stop_duration={hold},ass={ass}{fonts},format=yuv420p[v];"
+        on_top, laid = overlays(job, 1, "cm", "cw")
+        f += f"[cv]{grey(job)}tpad=stop_mode=clone:stop_duration={hold}{f'[cm];{laid}[cw]' if laid else ','}ass={ass}{fonts},format=yuv420p[v];"
     f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)},apad=pad_dur={hold}[voice];"
-    files, mix = sounds(job, 2 if sound_only else 1)   # sound_only: input 1 is the finished video
+    before = ["-i", out] if sound_only else on_top   # sound_only: input 1 is the finished video
+    files, mix = sounds(job, 1 + before.count("-i"))
     f += mix
-    inputs = ["-i", job["src"]] + (["-i", out] if sound_only else []) + files
+    inputs = ["-i", job["src"]] + before + files
     video = ["-map", "1:v", "-c:v", "copy"] if sound_only else ["-map", "[v]", "-c:v", "libx264", "-preset", "fast", "-crf", "17"]
     tmp = os.path.splitext(out)[0] + ".part.mp4"  # a half-written file never carries the final name
     subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", f, *video, "-map", "[a]", "-c:a", "aac", "-b:a", "192k",

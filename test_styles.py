@@ -24,6 +24,7 @@ def outputs():
         try:
             text = repr((stream_style if "look" in job else pov_style).build(job))
             text = re.sub(r"(Dialogue: \d,[^,]*,[^,]*,\w+),\d+,0,0,0,,", r"\1,,0,0,0,,", text)   # the caption's number is not drawn, and the saved hashes are older than it
+            text = re.sub(r"(\('[^']*', [\d.]+, [\d.]+, [\d.]+), 540\)", r"\1)", text)   # nor is the usual middle of a caption, given with each round face
         except (AssertionError, OSError, KeyError) as e:
             text = type(e).__name__
         out[f.replace("\\", "/")] = [asked, hashlib.sha256(text.encode()).hexdigest() if len(text) > 40 else text]
@@ -148,6 +149,44 @@ class Styles(unittest.TestCase):
             self.assertAlmostEqual(next(i for i, x in enumerate(s) if abs(x) > 3000) / 48000, 3, delta=0.05)
             peaks = server.wave(tmp + "/a.mp4", 0.5, 4.5)["peaks"]
             self.assertAlmostEqual(next(i for i, x in enumerate(peaks) if x > 50) / 50, 2.5, delta=0.05)
+
+    def test_media_is_rendered_where_and_when_it_should(self):
+        run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.makedirs(tmp + "/music")
+            make = lambda *a: run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", *a], check=True)
+            with mock.patch.object(pov_style, "MEDIA", tmp + "/media/"):
+                make("color=green:s=200x100", "-frames:v", "1", tmp + "/p.png")
+                make("color=blue:s=100x200:d=0.5:r=30", "-f", "lavfi", "-i", "sine=f=1000:d=0.5", tmp + "/v.mp4")
+                pic, vid = (server.add_media(n, server.base64.b64encode(open(f"{tmp}/{n}", "rb").read()).decode()) for n in ("p.png", "v.mp4"))
+            def go(case):
+                look, script, size = case
+                make(f"color=red:s={size}:d=5:r=30", "-f", "lavfi", "-i", "anullsrc=d=5", "-pix_fmt", "yuv420p", f"{tmp}/{look}.mp4")
+                j = self.job(look=look, src=look + ".mp4", segs=[[0, 1], [1.5, 5]], caps=[], sfx=[], no_bar=True, media=[[0.5, 2, pic, 300, 900, 400, 1, 0], [2, 3, vid, 800, 1200, 200, 1, 0.2]])
+                if look == "pov":
+                    del j["cam"]
+                    j["vid_x"] = 200
+                with open(f"{tmp}/{look}.json", "w") as f:
+                    json.dump(j, f)
+                r = run([sys.executable, os.path.join(SKILL, script), f"{tmp}/{look}.json", f"{tmp}/{look}-o.mp4"], capture_output=True, text=True, env={**os.environ, "CLIP_SOUNDS": tmp})
+                def dot(t, x, y):
+                    b = run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", f"{tmp}/{look}-o.mp4", "-vf", f"crop=2:2:{x}:{y},format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True).stdout
+                    return "none" if max(b[:3]) < 40 else "rgb"[b[:3].index(max(b[:3]))]
+                pcm = run(["ffmpeg", "-v", "error", "-i", f"{tmp}/{look}-o.mp4", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True).stdout
+                loud = lambda t: max(array.array("h", pcm[int(t * 8000) * 2:int((t + 0.2) * 8000) * 2]))
+                # the picture: 0.5-1.5 of the clip, 100-500 wide, 800-1000 high. The video: 1.5-2.5, longer than its file, so it starts over
+                return look, r.stderr, [dot(0.2, 300, 900), dot(1.2, 110, 810), dot(1.2, 490, 990), dot(1.2, 520, 900), dot(1.7, 300, 900), dot(2.3, 800, 1200), dot(1.2, 100, 1700)], loud(0.8) < 300, loud(1.7) > 1500, loud(2.2) > 1500
+            with ThreadPoolExecutor(2) as pool:
+                for look, err, dots, quiet, sound, again in pool.map(go, [("pov", "pov_style.py", "1080x1920"), ("iboclips", "stream_style.py", "1920x1080")]):
+                    self.assertEqual((err, dots, quiet, sound, again), ("", ["r", "g", "g", "r", "r", "b", "none" if look == "pov" else "r"], True, True, True), look)
+
+    def test_captions_and_video_can_move_sideways(self):
+        xs = lambda text: {l.split("pos(")[1].split(",")[0] for l in text.splitlines() if l.startswith("Dialogue: 3,")}
+        two = [{"lines": [["w", "one", [1]]], "end": 2}, {"lines": [["w", "two", [3]]], "end": 4, "x": 700}]
+        for build in (lambda j: pov_style.build({**j, "look": "pov"}), lambda j: stream_style.build(j)[0]):
+            self.assertEqual([xs(build(self.job(caps=two, **m))) for m in ({}, {"cap_x": 300})], [{"540", "700"}, {"300", "700"}])
+        self.assertEqual([pov_style.slide_of(j) for j in ({}, {"vid_x": 101}, {"vid_x": -2000}, {"vid_x": 100, "cam": [0, 0, 4, 3]})], [0, 100, -880, 0])
 
     def test_speed_is_rendered(self):
         run = subprocess.run

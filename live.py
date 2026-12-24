@@ -236,6 +236,8 @@ def apply(job, ids, q, heard=()):
                 job[row], ids[row] = [x for _, x in left], [i for i, _ in left]
         if "guests" in job:
             job["guests"] = guests
+        if "media" in job:
+            job["media"] = [m for m in job["media"] if not gone(m[0], m[1])]
         job["segs"] = [list(s) for s in new]
         return f"Cut out {b - a:.1f} s", max(a - 0.5, 0)
 
@@ -269,9 +271,9 @@ def apply(job, ids, q, heard=()):
         return f"Template: {app.STYLES[q['name']]['label']}", None
     if kind == "place":
         y = q.get("amount", 0)
-        job.pop("cap_y", None)
-        for c in job["caps"]:
-            c.pop("y", None)
+        for place in (job, *job["caps"]):
+            for k in ("cap_y", "cap_x", "y", "x"):
+                place.pop(k, None)
         if y:
             need(pov_style.bar_of(job) + 100 <= y <= 1800, f"Captions go between {pov_style.bar_of(job) + 100} and 1800")
             job["cap_y"] = round(y)
@@ -320,6 +322,7 @@ def describe(job, ids):
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
     out += [f"{i} volume {o(w[0]):.2f}-{o(w[1]):.2f}: the video's own sound at {w[2] * 100:.0f}%" for i, w in zip(ids["vol"], job.get("vol", []))]
     out += [f"{i} music {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 else total:.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["music"], job.get("music", []))]
+    out += [f"The user put {m[2]} over the picture {o(m[0]):.2f}-{o(m[1]):.2f}, middle at x {m[3]}, y {m[4]}, {m[5]} wide. Only the user can change it" for m in job.get("media", [])]
     return "\n".join(out)
 
 
@@ -708,7 +711,7 @@ def launch(me, port):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=tempfile.gettempdir())
 
 
-EFFECTS = ("sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y")
+EFFECTS = ("sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y", "cap_x")
 
 
 def clean(job, first):
@@ -725,7 +728,7 @@ def clean(job, first):
     for c in job["caps"]:
         begin = cap_start(c)
         c["lines"] = [[colour, text, [begin] * len(times) if phrase else times] for _, text, times in c["lines"]]
-        for k in ("y", "hot", "shout"):
+        for k in ("y", "x", "hot", "shout"):
             c.pop(k, None)
     if "keys" not in tpl:
         job.pop("cam_h", None)

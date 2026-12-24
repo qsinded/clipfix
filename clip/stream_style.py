@@ -22,7 +22,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, flashes, frame_rate, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed
+from pov_style import BAR, DEBLOCK, align, bar_of, flashes, frame_rate, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -130,13 +130,14 @@ def build(job):
                 y = top + seam - (len(lines) - 1) * line_h / 2
             if "y" in c or "cap_y" in job:
                 y = c.get("y", job.get("cap_y")) - (len(lines) - 1) * line_h / 2
+            x = c.get("x", job.get("cap_x", 540))
             fs = round(size * 1.12) if c.get("shout") else size
             fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF") if c.get("hot") else style.get("color", "FFFFFF")), bgr(style.get("edge_color", "000000")))
             pop = f"\\fscx82\\fscy82\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)"
             for k, text in enumerate(lines):
-                add(3, a, b, f"\\pos(540,{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text), n)
+                add(3, a, b, f"\\pos({x},{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text), n)
             if who.get("face"):
-                faces.append((c["who"], a, b, y - 140))
+                faces.append((c["who"], a, b, y - 140, x))
     head = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "", "[V4+ Styles]",
             "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding",
             f"Style: T,{font},{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,8,0,5,0,0,0,1", "",
@@ -190,11 +191,14 @@ def main(jobfile, out):
         ring = lambda ch, v: f"if(gt(hypot(X-90,Y-90),80),{v},{ch}(X,Y))"
         f += (f"[{n}:v]trim=end_frame=1,{fit(cam, 180, 180)},scale=180:180:flags=spline,format=gbrap,"
               f"geq=r='{ring('r', r)}':g='{ring('g', g)}':b='{ring('b', b)}':a='255*clip(90-hypot(X-90,Y-90),0,1)',loop=-1:1:0,fps=60,trim=duration={total:.3f},setpts=PTS-STARTPTS[f{k}];")
-        ys = "+".join(f"{y - 90}*between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, y in spots)
-        on = "+".join(f"between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, _ in spots)
-        f += f"[{last}][f{k}]overlay=450:'{ys}':eval=frame:enable='gt({on},0)'[p{k}];"
+        ys = "+".join(f"{y - 90}*between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, y, _ in spots)
+        xs = "+".join(f"{x - 90}*between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, _, x in spots) if any(s[4] != 540 for s in spots) else 450
+        on = "+".join(f"between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, *_ in spots)
+        f += f"[{last}][f{k}]overlay={f"'{xs}'" if xs != 450 else 450}:'{ys}':eval=frame:enable='gt({on},0)'[p{k}];"
         last, n = f"p{k}", n + 1
-    f += f"[{last}]{grey(job)}ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
+    on_top, laid = overlays(job, n, "cm", "cw")
+    inputs, n = inputs + on_top, n + on_top.count("-i")
+    f += f"[{last}]{grey(job)}{f'null[cm];{laid}[cw]' if laid else ''}ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
     for i, (a, b) in enumerate(job["segs"]):
         f += own_audio(job, i, a, b)
     f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)}[voice];"
