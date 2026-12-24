@@ -33,6 +33,11 @@ h2{font-size:15px;margin:18px 0 8px}h2:first-child{margin-top:0}
 .row input{width:100%}.ln{display:flex;gap:6px;margin-bottom:4px}.ln select{width:86px}
 button.on,button.on:hover:not(:disabled){background:var(--go);color:#1a1500}
 .x{margin-left:4px;color:var(--bad)}
+.row textarea,#card textarea{width:100%;font:inherit;color:inherit;background:#272b33;border:1px solid var(--line);border-radius:6px;padding:6px 8px;resize:vertical}.gset{display:flex;flex-wrap:wrap;gap:12px;align-items:center;color:var(--dim)}.gset label{display:flex;gap:6px;align-items:center}.gset input[type=range]{width:120px}
+input[type=color]{width:40px;height:30px;padding:2px;background:#272b33;border:1px solid var(--line);border-radius:6px;cursor:pointer}
+#asks{border:1px solid var(--line);border-radius:6px;padding:8px 8px 4px;max-height:45%;overflow:auto;flex:none}#askhint{color:var(--dim);flex:1;min-width:200px}#asks .row{grid-template-columns:62px 1fr auto}.talking #asks{display:none}
+#card{border:1px solid var(--line);border-radius:8px;padding:14px;margin:6px 0 12px;display:grid;gap:12px}#card h2{margin:0}#card .look{padding:14px;border-radius:6px;background:#4a5160;text-align:center;font-size:34px;line-height:1.3;overflow:hidden;white-space:nowrap}
+.gap{position:absolute;height:38px;background:#e5484d99;border:1px dashed #fff;border-radius:4px;pointer-events:none;z-index:1}
 .warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
 pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;margin:0}
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
@@ -112,6 +117,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <button data-tab="claude"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-4 4v-4H4z"/></svg><span>Claude</span></button>
   <button data-tab="captions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6V5h14v1M12 5v14M9 19h6"/></svg><span>Captions</span></button>
   <button data-tab="media"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M15 9h.01"/></svg><span>Media</span></button>
+  <button data-tab="graphics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 9h6M7 12.500h10M7 16h4"/></svg><span>Graphics</span></button>
   <button data-tab="audio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v12M9 18a3 3 0 1 1-3-3 3 3 0 0 1 3 3zM19 16a3 3 0 1 1-3-3 3 3 0 0 1 3 3z"/></svg><span>Audio</span></button>
   <button data-tab="effects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 6 6.5.5-5 4.2 1.6 6.3L12 16.600l-5.600 3.400L8 13.700 3 9.500 9.500 9z"/></svg><span>Effects</span></button>
   <button data-tab="template"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z"/></svg><span>Template</span></button>
@@ -129,6 +135,11 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <p>Pictures, memes and videos to put over your clip. Drag one to the timeline or the preview, or click it to add it at the yellow line. You can also drop files here from a folder.</p>
   <div id="medias" class="shelf"></div>
   </div>
+  <div data-tab="graphics">
+  <p>Motion graphics over your clip, from the yellow line. Drag one in the preview to move it. Some campaigns do not allow text or graphics on the video: check the rules first.</p>
+  <div class="pick" id="gkinds"><button data-kind="title">Title</button><button data-kind="list" title="A heading and things that get ticked off one by one">Checklist</button><button data-kind="counter" title="The number in the first line counts up from 0">Counting number</button><button data-kind="name">Name tag</button><button data-kind="progress" title="A bar that fills while it is on the screen">Progress bar</button></div>
+  <div id="graphs"></div>
+  </div>
   <div data-tab="audio">
   <div class="pick"><button id="addmus">Import audio from this PC</button><input type="file" id="musfile" accept="audio/*,video/*" multiple aria-label="Audio files" hidden></div>
   <p>Drag a sound to the timeline, or click it to add it at the yellow line. You can also drop files here from a folder. From a video, only the sound is taken.</p>
@@ -141,9 +152,12 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div data-tab="effects">
   <p>Each one starts at the yellow line.</p>
   <div class="pick"><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addfast" title="Twice as fast from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add speed up</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button><button id="addbig">Add big camera</button></div>
+  <h2>Dead air</h2>
+  <p>Finds the silent gaps in the video’s own sound. Nothing is cut until you say so. Watch each one first: with music or game sound a gap may not be found, and very soft words can look silent.</p>
+  <div class="pick"><button id="findquiet">Find dead air</button><button id="cutquiet" class="main" hidden></button></div><div id="quiets"></div>
   </div>
   <div data-tab="template">
-  <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="redoedit" title="Claude edits this clip again in the template you picked. The old effects go, and cuts, captions and the white bar can change too. You can undo all of it.">Redo the edit</button><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><details><summary>What this template does</summary><div id="tpl"></div></details>
+  <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="redoedit" title="Claude edits this clip again in the template you picked. The old effects go, and cuts, captions and the white bar can change too. You can undo all of it.">Redo the edit</button><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><div id="card"></div><div id="tpl"></div>
   </div>
   <div data-tab="layout">
   <h2>White bar</h2>
@@ -162,6 +176,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Talk to Claude</h2>
   <div id="log" role="log" aria-label="What Claude did"></div>
   <p id="msg3" role="status"></p>
+  <div id="asks"><div class="pick"><button id="addask" title="Pin a note to the yellow line (N). Drag its ends on the timeline to make it cover more.">Add a note</button><button id="sendasks" class="main" hidden></button><span id="askhint">Notes tell Claude what to change at one spot. Add as many as you want, then send them together.</span></div><div id="asklist"></div></div>
   <form id="ask">
     <textarea id="say" rows="3" aria-label="Message to Claude" placeholder="Ask for an edit, talk about a style, or paste a video link and say “make a template like this”. Leave it empty for a full edit."></textarea>
     <button id="send" class="main">Send</button> <button type="button" id="stop" hidden>Stop</button> <button type="button" id="undoall" hidden>Undo all of it</button>
@@ -211,6 +226,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Step 0.1 seconds. With <kbd>Shift</kbd>, 1 second.</dd>
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends. On a piece of video: change where it starts.</dd>
+    <dt><kbd>N</kbd></dt><dd>Pin a note for Claude to the yellow line</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom, speed or color</dd>
     <dt>Drag a sound or the sound wave up or down</dt><dd>Make it louder or quieter</dd>
     <dt><kbd>Ctrl</kbd> and scroll</dt><dd>Zoom the timeline in or out. With <kbd>Shift</kbd> and scroll, move along it.</dd>
@@ -331,7 +347,7 @@ function parse(ass) {
       styles[p[0]] = {fn: p[1], fs: +p[2], c1: p[3].slice(4), c3: p[5].slice(4), b: +p[7], i: +p[8], fsp: +p[13], bord: +p[16]}
     } else if (l.startsWith('Dialogue: ')) {
       const p = l.slice(10).split(','), raw = p.slice(9).join(',')
-      const e = {layer: +p[0], a: sec(p[1]), z: sec(p[2]), ...styles[p[3]], style: p[3], cap: p[4] && +p[4], blur: 0, alpha: 0, runs: []}
+      const e = {layer: +p[0], a: sec(p[1]), z: sec(p[2]), ...styles[p[3]], style: p[3], cap: p[4] && +p[4], graphic: /^g\d+$/.test(p[4]) ? +p[4].slice(1) : -1, blur: 0, alpha: 0, runs: []}
       for (const m of raw.matchAll(/\{([^}]*)\}|([^{]+)/g)) {
         if (m[2] != null) { e.runs.push({text: m[2], from: e.wordAt ?? 0, c1: e.c1}); continue }
         const word = m[1].match(/^\\alpha&HFF&\\t\((-?\d+),/)
@@ -367,11 +383,12 @@ function drawSubs(t) {
     let [x, y] = e.pos || [540, 960]
     if (e.move) { const [x1, y1, x2, y2, , ms] = e.move, k = Math.min((t - e.a) * 1000 / ms, 1); x = x1 + (x2 - x1) * k; y = y1 + (y2 - y1) * k }
     if (isCap(e) && (capOn < 0 || capOn == e.cap)) { y += capDrag; x += capSide }
+    if (gDrag?.i == e.graphic) { x += gDrag.dx; y += gDrag.dy }
     let see = 1 - e.alpha
     if (e.fad) see *= Math.min(1, e.fad[0] ? (t - e.a) * 1000 / e.fad[0] : 1, e.fad[1] ? (e.z - t) * 1000 / e.fad[1] : 1)
     ctx.globalAlpha = Math.max(see, 0)
     if (e.p) {
-      if (e.c1 == MARK) { x += markDrag[0]; y += markDrag[1] }
+      if (e.c1 == MARK && e.graphic < 0) { x += markDrag[0]; y += markDrag[1] }
       ctx.translate(x, y)
       const n = e.runs[0].text.match(/-?\d+/g).map(Number)
       ctx.beginPath(); for (let i = 0; i < n.length; i += 2) ctx.lineTo(n[i], n[i + 1]); ctx.closePath(); ctx.fillStyle = rgb(e.c1); ctx.fill(); ctx.restore(); continue
@@ -382,7 +399,7 @@ function drawSubs(t) {
     e.wide = 0
     lines.forEach((runs, k) => {
       const w = runs.map(r => ctx.measureText(r.text).width); e.wide = Math.max(e.wide, w.reduce((a, b) => a + b, 0))
-      let at = x - w.reduce((a, b) => a + b, 0) / 2
+      let at = e.an == 4 ? x : x - w.reduce((a, b) => a + b, 0) / 2
       const base = y + (k - (lines.length - 1) / 2) * e.fs + mid
       const places = runs.map((r, i) => { const p = at; at += w[i]; return p })
       const on = r => t - e.a >= r.from
@@ -526,12 +543,43 @@ function dragMedia(ev, {i, corner}) {
   }
   s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
 }
-$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && mediaUnder(e, true)?.corner ? 'nwse-resize' : seen && (mediaUnder(e, true) || capsUnder(e) || mediaUnder(e)) ? 'move' : seen && vidUnder(e) ? 'grab' : ''
+// ---- motion graphics: [start, end, kind, text, middle x, middle y, size, color], drawn by the renderer's own subtitles
+const KINDS = {title: ['Title', 'BIG NEWS\nYOUR TITLE'], list: ['Checklist', 'TO DO\nFirst thing\nSecond thing\nThird thing'], counter: ['Counting number', '$1,000\nper second'], name: ['Name tag', 'Name\nwho this is'], progress: ['Progress bar', 'Loading']}
+let gDrag = null   // {i, dx, dy} until the server has it
+function graphicUnder(ev) {
+  const [x, y] = at(ev), o = now()
+  return (job.graphics || []).findLastIndex((g, i) => { const [w, h] = seen.graphics[i] || [0, 0]; return o >= toOut(g[0]) && o < toOut(g[1]) && Math.abs(x - g[4]) < w / 2 + 10 && Math.abs(y - g[5]) < h / 2 + 10 })
+}
+function dragGraphic(ev, i) {
+  const s = $('screen'), [x0, y0] = at(ev), [gx, gy] = job.graphics[i].slice(4, 6), snap = (v, to, most) => { v = Math.min(Math.max(v, 0), most); return Math.abs(v - to) < 15 ? to : Math.round(v) }
+  held = now(); pause(); s.setPointerCapture(ev.pointerId); sel = {row: 'graphics', i}; draw(); openTab('graphics')
+  const move = m => {
+    const [x, y] = at(m)
+    if (!gDrag && Math.hypot(x - x0, y - y0) < 8) return   // a click
+    $('exact').hidden = true; gDrag = {i, dx: snap(gx + x - x0, 540, 1080) - gx, dy: snap(gy + y - y0, 960, 1920) - gy}
+  }
+  const stop = async e => {
+    s.removeEventListener('pointermove', move); s.removeEventListener('pointerup', stop); s.removeEventListener('pointercancel', stop)
+    if (e.type == 'pointerup' && gDrag) { const d = gDrag; await edit(() => { job.graphics[i][4] += d.dx; job.graphics[i][5] += d.dy }) }
+    gDrag = null
+  }
+  s.addEventListener('pointermove', move); s.addEventListener('pointerup', stop); s.addEventListener('pointercancel', stop)
+}
+$('gkinds').onclick = e => {
+  const kind = e.target.dataset.kind; if (!kind) return
+  return edit(() => {
+    const a = round(toSrc(Math.min(now(), total() - .5))), accent = setup.styles[$('look').value].accent || 'FFD23F'
+    ;(job.graphics ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), kind, KINDS[kind][1], 540, 760, 1, accent]); sel = {row: 'graphics', i: job.graphics.length - 1}
+  }).then(() => document.querySelector('#graphs .sel')?.scrollIntoView({block: 'nearest'}))
+}
+$('screen').onpointermove = e => $('screen').style.cursor = seen && markUnder(e) >= 0 ? 'move' : seen && mediaUnder(e, true)?.corner ? 'nwse-resize' : seen && (mediaUnder(e, true) || graphicUnder(e) >= 0 || capsUnder(e) || mediaUnder(e)) ? 'move' : seen && vidUnder(e) ? 'grab' : ''
 $('screen').onpointerdown = ev => {
   const m = !ev.button && seen && !busy() ? markUnder(ev) : -1
   if (m >= 0) return dragMark(ev, m)
-  if (ev.button || !seen || capDrag || capSide || vidDrag || vidSide || mediaDrag || aim || busy()) return
-  const mine = mediaUnder(ev, true), c = !mine && capsUnder(ev), s = $('screen'), other = mine || !c && mediaUnder(ev)
+  if (ev.button || !seen || capDrag || capSide || vidDrag || vidSide || mediaDrag || aim || gDrag || busy()) return
+  const mine = mediaUnder(ev, true), g = mine ? -1 : graphicUnder(ev)
+  if (g >= 0) return dragGraphic(ev, g)
+  const c = !mine && capsUnder(ev), s = $('screen'), other = mine || !c && mediaUnder(ev)
   if (other) return dragMedia(ev, other)
   if (!c) { const z = zoomNow(); return !vidUnder(ev) ? undefined : z >= 0 ? dragZoom(ev, z) : dragVid(ev) }
   const [x0, y0] = at(ev)
@@ -722,7 +770,7 @@ function recut(next) {   // other pieces of the video. What sits on footage that
   for (const c of job.caps) { const a = start(c), to = sooner(a, c.end); if (to < a) c.lines.forEach(l => l[2] = l[2].map(t => t <= first + .01 ? to : t)); c.end = later(c.end) }
   if (job.sfx) job.sfx = job.sfx.filter(s => isSong(s) || stays(s[0]))
   if (job.flashes) job.flashes = job.flashes.filter(f => stays(f[0]))
-  for (const row of ['big', 'zooms', 'marks', 'bw', 'vol', 'notes', 'speed', 'media']) if (job[row]) {
+  for (const row of ['big', 'zooms', 'marks', 'bw', 'vol', 'notes', 'speed', 'media', 'graphics', 'asks']) if (job[row]) {
     job[row] = job[row].filter(w => kept(w[0], w[1] ?? last))
     if (row != 'speed') for (const w of job[row]) if (w[1] != null) { w[0] = sooner(w[0], w[1]); w[1] = later(w[1]) }
   }
@@ -750,12 +798,14 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {media: 'Media', segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
+const ROWS = {asks: 'Your notes', graphics: 'Graphics', media: 'Media', segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
 function rowsNow() { const used = new Set(['segs', 'vol', ...items().map(it => it.lane || it.row)]); return Object.keys(ROWS).filter(r => used.has(r)) }   // only rows with something on them
 const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
 function items() {
   return [
     ...job.segs.map(([a, z], i) => ({row: 'segs', i, a, z, name: `video ${i + 1}`, colour: 'none'})),
+    ...(job.asks || []).map((n, i) => ({row: 'asks', i, a: n[0], z: n[1], name: n[2] || 'note', colour: '#8a6d00'})),
+    ...(job.graphics || []).map((g, i) => ({row: 'graphics', i, a: g[0], z: g[1], name: g[3].split('\n')[0], colour: '#6d4fc2'})),
     ...(job.media || []).map((m, i) => ({row: 'media', i, a: m[0], z: m[1], name: m[2].replace(/\.\w+$/, ''), colour: '#0e7490'})),
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
     ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
@@ -824,15 +874,18 @@ function draw() {
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (it.row == 'sfx' || it.row == 'music') { e.append(el('b', 'lvl', {top: loudAt(job[it.row][it.i][2] ?? 1) * 100 + '%'})); e.title += '. Drag up or down for the volume' }
     if (z) e.append(el('i', '', {}))
-    if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests', 'media'].includes(it.row)) e.append(el('i', 'from', {}))
+    if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests', 'media', 'graphics', 'asks'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = ev => {
       if (it.row == 'segs' && ev.detail) { pause(); const r = tl.getBoundingClientRect(); seek((ev.clientX - r.left) / r.width * total()) }   // the row is full: a click also moves the yellow line
-      if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); if (it.row == 'caps') openTab('captions'); if (it.row == 'sfx' || it.row == 'music') openTab('audio'); if (it.row == 'media') openTab('media'); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) }
+      if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); if (it.row == 'caps') openTab('captions'); if (it.row == 'sfx' || it.row == 'music') openTab('audio'); if (it.row == 'media' || it.row == 'graphics') openTab(it.row); if (it.row == 'asks') openTab('claude'); document.querySelector('#side .sel, #asks .sel')?.scrollIntoView({block: 'nearest'}) }
     }
     e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (it.row == 'segs') { pause(); pull(it.i, d, ev.shiftKey || 'from') } else if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
     tl.append(e)
   }
+  if (quiet?.key != quietKey()) quiet = null
+  for (const g of quiet?.list || []) if (g.on) tl.append(el('div', 'gap', {top: tops.segs + 'px', left: toOut(g.a) / T * 100 + '%', width: (toOut(g.z) - toOut(g.a)) / T * 100 + '%'}))
+  drawQuiet(el); card(el)
   tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
 
   $('p0').value = job.pov[0]; $('p1').value = job.pov[1]; $('title').value = job.title; $('ad').checked = !!job.ad
@@ -840,7 +893,7 @@ function draw() {
   $('look').value = job.look || 'pov'; $('font').value = job.font || ''
   const tpl = setup.styles[$('look').value], link = el('a', '', {}, 'Watch the video it copies')
   if (/^https?:/.test(tpl.source)) Object.assign(link, {href: tpl.source, target: '_blank', rel: 'noreferrer'})
-  $('tpl').replaceChildren(el('p', '', {}, tpl.rules), ...(tpl.not_copied?.length ? [el('p', 'warn', {}, `In the video but not copied: ${tpl.not_copied.join(', ')}`)] : []), ...(link.href ? [link] : []))
+  $('tpl').replaceChildren(...(tpl.not_copied?.length ? [el('p', 'warn', {}, `In the video but not copied: ${tpl.not_copied.join(', ')}`)] : []), ...(link.href ? [link] : []))
   $('undo').disabled = !past.length; $('redo').disabled = !future.length
   $('del').disabled = !sel; $('addbig').disabled = isPov()
   if (seen) {
@@ -865,6 +918,30 @@ function draw() {
     return row
   }))
   $('vidrow').hidden = !!job.cam
+  const line = (row, i, a, name, ...parts) => {   // one line in a list: go there, change it, delete it
+    const r = el('div', 'row' + (sel?.row == row && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(a))), mid = el('div', '', {})
+    t.title = 'Go there'; t.dataset.key = `go.${row}.${i}`; t.onclick = () => { pause(); seek(toOut(a) + .02); sel = {row, i}; draw() }
+    mid.append(...parts); r.append(t, mid, cross(row, i, name)); return r
+  }
+  const write = (row, i, k, name, rows) => {   // the words of an item, saved when you leave the box
+    const w = el('textarea', '', {}); w.rows = rows; w.value = job[row][i][k]; w.dataset.key = `${row}text.${row}.${i}`; w.setAttribute('aria-label', name)
+    w.onchange = () => edit(() => { job[row][i][k] = w.value.trim() }); return w
+  }
+  $('graphs').replaceChildren(...(job.graphics || []).map((g, i) => {
+    const tools = el('div', 'gset', {}), c = el('input', '', {}), z = el('input', '', {}), wrap = (t, e) => { const l = el('label', '', {}, t); l.append(e); return l }
+    Object.assign(c, {type: 'color', value: '#' + g[7]}); c.dataset.key = `gcolor.graphics.${i}`; c.onchange = () => edit(() => { g[7] = c.value.slice(1).toUpperCase() })
+    Object.assign(z, {type: 'range', min: 30, max: 200, step: 5, value: g[6] * 100}); z.dataset.key = `gsize.graphics.${i}`; z.onchange = () => edit(() => { g[6] = z.value / 100 })
+    tools.append(KINDS[g[2]][0], wrap('Color', c), wrap('Size', z))
+    return line('graphics', i, g[0], g[3], write('graphics', i, 3, 'Text, one line each', Math.min(g[3].split('\n').length + 1, 6)), tools)
+  }))
+  const open = (job.asks || []).filter(n => n[2]).length
+  $('askhint').hidden = !!job.asks?.length; $('sendasks').hidden = !open; $('sendasks').textContent = `Send ${open} note${open == 1 ? '' : 's'} to Claude`; $('sendasks').disabled = live
+  $('asklist').replaceChildren(...(job.asks || []).map((n, i) => {
+    const w = write('asks', i, 2, 'What Claude should change here', 1), mic = el('button', '', {}, 'Speak'), both = el('div', 'ln', {alignItems: 'start'}); w.placeholder = 'For example: cut this pause, make this caption bigger'; w.maxLength = 500
+    w.onkeydown = e => { if (e.key == 'Enter' && !e.shiftKey) { e.preventDefault(); w.blur() } }
+    mic.title = 'Say it instead of typing. Press again to stop.'; mic.dataset.key = `mic.asks.${i}`; mic.onclick = () => speak(n, mic)
+    both.append(w, mic); return line('asks', i, n[0], n[2] || 'note', both)
+  }))
   for (const b of $('place').children) if (b.dataset.to != null) { const on = (b.dataset.to ? job.cap_y == spots[b.dataset.to]() : job.cap_y == null) && job.caps.every(c => c.y == null); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) }
   $('caps').replaceChildren(...job.caps.map((c, i) => {
     const row = el('div', 'row' + (sel?.row == 'caps' && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(start(c)))), mid = el('div', '', {}), end = el('div', '', {})
@@ -935,6 +1012,8 @@ function picked(el) {
     v.oninput = () => { mediaDrag = {i: it.i, box: [m[3], m[4], +v.value]} }; v.onchange = async () => { await edit(() => { m[5] = +v.value }); mediaDrag = null }
     p.append('Size ', v); if (setup.media[m[2]]?.sound) { p.append('  Volume '); loud(m[6], n => { m[6] = n }) }
   }
+  if (it.row == 'graphics') p.append('Drag it in the preview to move it. Change its text in the Graphics tab')
+  if (it.row == 'asks') p.append('Drag its ends to choose which part the note is about')
   if (it.row == 'marks') p.append('Drag the circle in the preview to move it')
   if (it.row == 'zooms') {
     const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
@@ -1066,7 +1145,7 @@ $('tl').addEventListener('contextmenu', e => {
   const list = [
     ...(cut ? [['Split here', split, inside], ['Cut off this piece’s start', () => cutTo(+i, 0, t), inside], ['Cut off this piece’s end', () => cutTo(+i, 1, t), inside], ['Delete this piece', () => remove(), job.segs.length > 1]] : []),
     ...(sound ? [['Split here', split, true]] : []), ...(row && !cut ? [['Delete', () => remove(), true]] : []), null,
-    ...[['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add speed up here', 'addfast'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
+    ...[['Add a note for Claude here', 'addask'], ['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add speed up here', 'addfast'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
   $('menu').replaceChildren(...list.map(x => {
     if (!x) return document.createElement('hr')
     const b = document.createElement('button'); b.textContent = x[0]; b.disabled = !x[2]; b.setAttribute('role', 'menuitem')
@@ -1224,6 +1303,122 @@ function addSpeed(rate, len) {   // len: seconds of the footage; it stops where 
 }
 $('addspeed').onclick = () => addSpeed(.3333, .7)
 $('addfast').onclick = () => addSpeed(2, 2)
+// ---- notes for Claude: [start, end, text], sent together. Claude deletes each one when it is done
+$('addask').onclick = async () => {
+  openTab('claude')
+  const n = [round(toSrc(Math.min(now(), total() - .5))), 0, '']; n[1] = round(toSrc(Math.min(toOut(n[0]) + 2, total())))
+  pause(); await edit(() => { (job.asks ||= []).push(n); sel = {row: 'asks', i: job.asks.length - 1} })
+  $('asklist').lastElementChild?.querySelector('textarea').focus()
+}
+$('sendasks').onclick = async () => {
+  if (busy()) return
+  $('sendasks').disabled = true
+  try { await api('/api/live', {clip, text: 'Do my notes on the timeline.', since: heard}); listen() } catch (e) { say(e.message, true); $('sendasks').disabled = false }
+}
+let mic = null   // the recording that is going on
+async function speak(n, b) {
+  if (mic) return mic.stop()
+  if (busy()) return
+  pause()
+  let stream
+  try { stream = await navigator.mediaDevices.getUserMedia({audio: true}) } catch { return say('The microphone cannot be used. Allow it for Clip Fixer, or type the note.', true) }
+  const file = clip, i = job.asks.findIndex(x => x[0] == n[0] && x[1] == n[1] && x[2] == n[2]), parts = [], rec = mic = new MediaRecorder(stream), end = setTimeout(() => rec.stop(), 60000)
+  rec.ondataavailable = e => parts.push(e.data)
+  rec.onstop = async () => {
+    clearTimeout(end); mic = null; stream.getTracks().forEach(t => t.stop()); say('Writing down what you said…')
+    try {
+      const url = await new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(new Blob(parts)) })
+      const {text} = await api('/api/listen', {data: url.slice(url.indexOf(',') + 1)})
+      if (file != clip || !job?.asks?.[i]) return
+      await edit(() => { job.asks[i][2] = (job.asks[i][2] + ' ' + text).trim().slice(0, 500) })
+    } catch (e) { say(e.message, true); draw() }
+  }
+  rec.start(); b.textContent = 'Stop'; b.classList.add('on'); say('Listening… Press Stop when you are done.')
+}
+// ---- dead air: silent parts of the video's own sound
+let quiet = null   // {key, list: [{a, z, on}]} in seconds of the source; gone as soon as the cuts change
+const quietKey = () => clip + JSON.stringify(job.segs)
+$('findquiet').onclick = () => {
+  const {from, rate, peaks} = waved
+  if (!peaks?.length) return say('The sound is still loading, or this video has none.', true)
+  const cut = ([a, b]) => [Math.ceil((a - from) * rate), Math.min(Math.floor((b - from) * rate), peaks.length)], all = job.segs.flatMap(s => peaks.slice(...cut(s))).sort((x, y) => x - y)
+  // quiet is measured against the hum that is always there (fan, game, microphone), or a recording with any noise has no silence
+  const loud = all[Math.floor(all.length * .9)], low = Math.min(Math.max(loud * .1, 1.5, all[Math.floor(all.length * .1)] * 1.5), loud * .5), list = []
+  for (const s of job.segs) {
+    const [p, q] = cut(s)
+    for (let i = p, run = p; i <= q; i++) if (i == q || peaks[i] > low) {
+      if ((i - run) / rate >= .6) { const a = run == p ? s[0] : round(from + run / rate + .12), z = i == q ? s[1] : round(from + i / rate - .12); if (z - a > .3) list.push({a, z, on: true}) }   // a little breath stays on both sides of speech
+      run = i + 1
+    }
+  }
+  quiet = {key: quietKey(), list}; draw(); say(list.length ? 'Red on the timeline: silent. Untick what you want to keep.' : 'No dead air found')
+}
+function drawQuiet(el) {
+  const list = quiet?.list || [], on = list.filter(g => g.on), secs = on.reduce((s, g) => s + toOut(g.z) - toOut(g.a), 0)
+  $('cutquiet').hidden = !on.length; $('cutquiet').textContent = `Cut ${on.length} part${on.length == 1 ? '' : 's'} (${secs.toFixed(1)} s)`
+  $('quiets').replaceChildren(...list.map((g, i) => {
+    const r = el('div', 'gset', {marginBottom: '6px'}), l = el('label', '', {}), c = Object.assign(el('input', '', {}), {type: 'checkbox', checked: g.on}), b = el('button', '', {}, 'Watch')
+    c.dataset.key = `quiet.${i}`; c.onchange = () => { g.on = c.checked; draw() }; b.dataset.key = `watch.${i}`; b.onclick = () => { pause(); seek(Math.max(toOut(g.a) - .5, 0)); toggle() }
+    l.append(c, `${fmt(toOut(g.a))}, ${(toOut(g.z) - toOut(g.a)).toFixed(1)} s silent`); r.append(l, b); return r
+  }))
+}
+$('cutquiet').onclick = async () => {
+  if (busy()) return
+  const gone = quiet.list.filter(g => g.on), next = job.segs.flatMap(([a, b]) => {
+    const out = []
+    for (const g of gone) if (g.a >= a && g.z <= b) { out.push([a, g.a]); a = g.z }
+    return [...out, [a, b]]
+  }).filter(([a, b]) => b - a >= .2)
+  if (!next.length) return say('That would cut the whole clip. Untick something.', true)
+  pause(); await edit(() => recut(next)); seek(0)
+}
+// ---- the style card: what a template looks like, and changing it
+let carded = null
+function card(el) {
+  const key = job.look || 'pov', s = setup.styles[key]
+  if (carded == s || !s) return
+  carded = s
+  const box = $('card'), own = !setup.ours.includes(key), was = {}, wrap = (t, ...e) => { const l = el('label', '', {}, t); l.append(...e); return l }, sets = el('div', 'gset', {})
+  const field = (name, label, kind, more, value) => {
+    const e = Object.assign(el(kind == 'select' ? 'select' : 'input', '', {}), kind == 'select' ? {} : {type: kind}, more)
+    if (kind == 'select') for (const [v, t] of value.options) e.add(new Option(t, v))
+    kind == 'checkbox' ? e.checked = value.now : e.value = value.now
+    was[name] = [value.now, () => kind == 'checkbox' ? e.checked : e.value, value.out || (v => v)]; sets.append(wrap(label, e)); return e
+  }
+  const title = el('h2', '', {}, 'Style card: ' + s.label), rules = el('textarea', '', {}); rules.rows = 5; rules.maxLength = 1200; rules.value = s.rules; rules.setAttribute('aria-label', 'How to edit in this style')
+  const facts = [s.cuts_per_10s && `${s.cuts_per_10s} cuts per 10 seconds`, s.keys && 'Works without a facecam'].filter(Boolean).join('. '), look = el('div', 'look', {})
+  if (s.keys) for (const [k, t] of [['w', 'White '], ['gold', 'Gold '], ['red', 'Red '], ['blue', 'Blue '], ['green', 'Green']]) look.append(el('span', '', {fontFamily: `"${s.keys[k][0]}"`, color: k == 'w' ? '#fff' : rgb(s.keys[k][2])}, t))
+  else {
+    const hex = v => v.slice(1).toUpperCase(), nums = v => v === '' ? null : +v
+    const c = [field('color', 'Text', 'color', {}, {now: '#' + (s.color || 'FFFFFF').toLowerCase(), out: hex}), field('edge_color', 'Outline', 'color', {}, {now: '#' + (s.edge_color || '000000').toLowerCase(), out: hex}), field('accent', 'Accent', 'color', {}, {now: '#' + (s.accent || 'FFFFFF').toLowerCase(), out: hex})]
+    const font = field('font', 'Font', 'select', {}, {now: s.font, options: [...$('font').options].slice(1).map(o => [o.value, o.value])}), up = field('upper', 'Capitals', 'checkbox', {}, {now: !!s.upper})
+    field('size', 'Letter size', 'number', {min: 60, max: 200}, {now: String(s.size), out: Number}); field('words', 'Words at once', 'number', {min: 1, max: 8, placeholder: 'all'}, {now: String(s.words ?? ''), out: nums})
+    field('zoom', 'Zoom', 'number', {min: 1.05, max: 1.6, step: .05, placeholder: 'none'}, {now: String(s.zoom ?? ''), out: nums}); field('flash', 'Flash', 'select', {}, {now: s.flash || '', options: [['', 'None'], ['white', 'White'], ['red', 'Red']], out: v => v || null})
+    const show = () => {
+      const t = (x, col) => el('span', '', {color: col, fontFamily: `"${font.value}"`, webkitTextStroke: `6px ${c[1].value}`, paintOrder: 'stroke fill'}, up.checked ? x.toUpperCase() : x.toLowerCase())
+      look.replaceChildren(t('This is the ', c[0].value), t('style', c[2].value))
+    }
+    show(); for (const e of [...c, font, up]) e.addEventListener('input', show)
+  }
+  was.rules = [s.rules, () => rules.value.trim(), v => v]
+  const name = Object.assign(el('input', '', {}), {placeholder: 'Name for a copy', maxLength: 60}), save = async as => {
+    const changes = Object.fromEntries(Object.entries(was).filter(([, [old, now]]) => now() !== old).map(([k, [, now, out]]) => [k, out(now())]))
+    if (!Object.keys(changes).length) return say('Change something on the card first.', true)
+    if (as && !name.value.trim()) { name.focus(); return say('Give the copy a name first.', true) }
+    try {
+      const d = await api('/api/style', {key, changes, ...(as ? {name: name.value} : {})})
+      if (!setup.styles[d.key]) $('look').add(new Option(d.style.label, d.key))
+      setup.styles[d.key] = d.style; carded = null
+      if (as && job.look != d.key) await edit(() => { job.look = d.key })
+      else { const o = await api('/api/open?clip=' + encodeURIComponent(clip)); show(o) }
+      say(as ? `Saved as “${d.style.label}”${job.look == d.key ? ', and this clip uses it now' : '. This clip cannot use it'}.` : 'Saved. Every clip in this template uses it.')
+    } catch (e) { say(e.message, true) }
+  }
+  const go = el('button', 'main', {}, 'Save changes'), copy = el('button', own ? '' : 'main', {}, 'Save as a copy'), foot = el('div', 'gset', {})
+  go.title = 'Changes this template for every clip that uses it'; go.onclick = () => save(false); copy.onclick = () => save(true)
+  foot.append(...(own ? [go] : []), name, copy, own ? '' : 'This one belongs to the app, so your changes go into a copy.')
+  box.replaceChildren(title, look, ...(facts ? [el('div', '', {color: 'var(--dim)'}, facts)] : []), sets, rules, foot)
+}
 $('addbw').onclick = () => edit(() => { (job.bw ||= []).push([round(toSrc(Math.min(now(), total() - .5))), job.segs.at(-1)[1]]); sel = {row: 'bw', i: job.bw.length - 1} })
 $('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
 $('addmark').onclick = () => edit(() => { const a = round(toSrc(now())); (job.marks ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), 975, 900]); sel = {row: 'marks', i: job.marks.length - 1} })
@@ -1418,7 +1613,7 @@ async function listen(old = false) {
     for (const e of r.events) hear(e, old)
     if (r.view && !old) show(r.view)
     if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
-    $('send').hidden = $('redoedit').disabled = live; $('stop').hidden = !live; $('say').disabled = live
+    $('send').hidden = $('redoedit').disabled = $('sendasks').disabled = live; $('stop').hidden = !live; $('say').disabled = live
     if (live) say(r.step + '…', false, Math.round(Date.now() / 1000 - r.started) + 's')
     else { $('send').disabled = false; break }
     await new Promise(ok => setTimeout(ok, 400))
@@ -1463,6 +1658,7 @@ addEventListener('keydown', e => {
   if (e.key == '?') return $('keydlg').showModal()
   if (e.key == ' ' && !e.target.matches('button:not(.it),input')) { e.preventDefault(); toggle() }
   else if (e.key.toLowerCase() == 's' && !e.ctrlKey && !e.altKey && !e.repeat) split()
+  else if (e.key.toLowerCase() == 'n' && !e.ctrlKey && !e.altKey && !e.repeat) { e.preventDefault(); $('addask').click() }
   else if ((e.key == 'Delete' || e.key == 'Backspace') && !e.repeat) { const [kind, row, i] = (e.target.dataset?.key || '').split('.'); remove(kind == 'tl' ? {row, i: +i} : undefined) }
   else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }
   else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }

@@ -209,6 +209,30 @@ class Styles(unittest.TestCase):
             self.assertEqual(seen(1.5), ["white", "white", "white", "red", "red"])
             self.assertNotIn("black", seen(2.5))
 
+    def test_graphics(self):
+        g = lambda kind, text, **k: {**self.job(), "segs": [[10, 40]], "graphics": [[10, 14, kind, text, 540, 800, k.get("size", 1), "FFD23F"]]}
+        lines = lambda j: [l for l in pov_style.build({**j, "look": "pov"}).splitlines() if ",g0," in l]
+        for kind in pov_style.GRAPHICS:
+            j = g(kind, "Costs $1,250.5M {x}\nper second\nthree")
+            self.assertTrue(lines(j), kind)
+            self.assertEqual(len(lines(j)), sum(",g0," in l for l in stream_style.build(copy.deepcopy(j))[0].splitlines()), kind)
+            self.assertNotIn("{x}", "".join(lines(j)))
+            w, h = pov_style.graphic_parts(j["graphics"][0], 4)[:2]
+            self.assertTrue(0 < w <= 1001 and 0 < h < 900, (kind, w, h))
+            self.assertLessEqual(pov_style.graphic_parts(g(kind, "W" * 40, size=2)["graphics"][0], 4)[0], 1001, kind)
+        count = lines(g("counter", "$1,250.5M"))
+        self.assertIn("}$0.0M", count[0])
+        self.assertIn("}$1,250.5M", count[-1])
+        self.assertIn("}no number", "".join(lines(g("counter", "no number"))))
+        self.assertEqual(lines({**g("title", "A"), "segs": [[20, 30]]}), [])   # its footage was cut out
+
+    def test_the_exact_frame_shows_a_graphic_as_far_as_it_is(self):
+        j = {**self.job(), "segs": [[10, 40]], "graphics": [[10, 20, "progress", "Loading", 540, 800, 1, "FFD23F"]]}
+        text = lambda j, t: {l.split("}")[-1] for l in pov_style.build({**j, "look": "pov"}).splitlines() if ",g0," in l and "%" in l and l.split(",")[1] <= pov_style.ts(t) < l.split(",")[2]}
+        small, at = server.frame_job(j, 5)
+        self.assertEqual(text(j, 5), text(json.loads(json.dumps(small)), at))
+        self.assertEqual(len(text(j, 5)), 1)
+
     def test_speed_is_rendered(self):
         run = subprocess.run
         with tempfile.TemporaryDirectory() as tmp:

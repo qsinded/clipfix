@@ -1,6 +1,6 @@
 """Caption fonts: every .ttf in fonts/ plus a few that come with Windows. Drop a .ttf in fonts/ and it can be used by its name.
 FONTS[name] = file, cap / up / low: capital height and average letter width (capitals, lower case) per unit of subtitle size,
-above / below: the line's height over and under the baseline, in ems (subtitle sizes count this whole line)."""
+wide: function, the average letter width of a text. above / below: the line's height over and under the baseline, in ems (subtitle sizes count this whole line)."""
 import os, struct
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
@@ -35,7 +35,7 @@ def read(path):
     loc, h = at["loca"], glyph(ord("H"))
     tall = i16(at["glyf"] + (struct.unpack_from(">I", d, loc + 4 * h)[0] if u16(at["head"] + 50) else 2 * u16(loc + 2 * h)) + 8)
     text = "the quick brown fox was here"
-    return family, {"file": path, "cap": round(tall / line, 3), "up": wide(text.upper()), "low": wide(text), "above": u16(os2 + 74) / em, "below": u16(os2 + 76) / em}
+    return family, {"file": path, "cap": round(tall / line, 3), "up": wide(text.upper()), "low": wide(text), "above": u16(os2 + 74) / em, "below": u16(os2 + 76) / em, "wide": wide}
 
 
 def load():

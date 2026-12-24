@@ -9,7 +9,7 @@ from font_info import FONTS
 
 app = None   # the server module, set by it: files, checks and rendering
 MOST, MINUTES, TOGETHER = 60, 30, 3   # edits and minutes for one request; how many chats can work at the same time
-ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw", "tempo": "speed", "volume": "vol"}
+ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw", "tempo": "speed", "volume": "vol", "overlay": "graphics", "note": "asks"}
 logs, views, lock = {}, {}, threading.RLock()   # clip -> what was said and done (for the page and Claude's next turn), and its newest picture data
 runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that became a clip -> that clip
 
@@ -96,7 +96,9 @@ def apply(job, ids, q, heard=()):
         item = job[row].pop(i)
         ids[row].pop(i)
         a = cap_start(item) if row == "caps" else item[0]
-        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white", "speed": "speed change", "vol": "volume change"}[row]
+        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white", "speed": "speed change", "vol": "volume change", "graphics": "graphic", "asks": "note"}[row]
+        if row == "asks":
+            return "Finished your note", None
         return f"Deleted {name}", o(a)
 
     if kind == "caption":
@@ -160,6 +162,16 @@ def apply(job, ids, q, heard=()):
         put("marks", [a, b, x, y])
         return "Circle with an arrow", o(a)
 
+    if kind == "overlay":
+        if old:
+            q = {"start": o(old[0]), "end": o(old[1]), "name": old[2], "x": old[4], "y": old[5], "amount": old[6], "hex": old[7], **q}
+        a, b = span()
+        need(q.get("name") in pov_style.GRAPHICS, "Overlays: " + ", ".join(pov_style.GRAPHICS))
+        need(old or q.get("lines"), "A new overlay needs lines")
+        text = "\n".join(l["text"].strip() for l in q["lines"]) if q.get("lines") else old[3]
+        put("graphics", [a, b, q["name"], text, round(q.get("x", 540)), round(q.get("y", 760)), q.get("amount", 1), q.get("hex") or app.STYLES[job["look"]].get("accent", "FFD23F")])
+        return f"Graphic: {text.splitlines()[0]}", o(a)
+
     if kind == "grey":
         if old:
             q = {"start": o(old[0]), "end": o(old[1]), **q}
@@ -220,7 +232,7 @@ def apply(job, ids, q, heard=()):
         new = [s for s in app.slice_segs(segs, 0, a) + app.slice_segs(segs, b, total) if s[1] - s[0] >= 0.05]
         gone = lambda x, y=None: a - 0.001 <= o(x) < b and (y is None or o(y) <= b + 0.001)
         keep = {"caps": lambda c: not gone(cap_start(c), c["end"]), "sfx": lambda s: not gone(s[0]), "flashes": lambda f: not gone(f[0]),
-                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1]), "speed": lambda w: not gone(w[0], w[1]), "vol": lambda w: not gone(w[0], w[1])}
+                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1]), "speed": lambda w: not gone(w[0], w[1]), "vol": lambda w: not gone(w[0], w[1]), "graphics": lambda g: not gone(g[0], g[1]), "asks": lambda n: not gone(n[0], n[1])}
         guests = []
         for g in job.get("guests", []):
             if o(g["end"]) <= a or o(g["start"]) >= b:
@@ -322,6 +334,8 @@ def describe(job, ids):
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
     out += [f"{i} volume {o(w[0]):.2f}-{o(w[1]):.2f}: the video's own sound at {w[2] * 100:.0f}%" for i, w in zip(ids["vol"], job.get("vol", []))]
     out += [f"{i} music {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 else total:.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["music"], job.get("music", []))]
+    out += [f"{i} overlay ({g[2]}) {o(g[0]):.2f}-{o(g[1]):.2f}: {' / '.join(g[3].splitlines())}, middle at x {g[4]}, y {g[5]}, size {g[6]}, color {g[7]}" for i, g in zip(ids["graphics"], job.get("graphics", []))]
+    out += [f"{i} note from the user {o(n[0]):.2f}-{o(n[1]):.2f}: “{n[2]}”" for i, n in zip(ids["asks"], job.get("asks", [])) if n[2].strip()]
     out += [f"The user put {m[2]} over the picture {o(m[0]):.2f}-{o(m[1]):.2f}, middle at x {m[3]}, y {m[4]}, {m[5]} wide. Only the user can change it" for m in job.get("media", [])]
     return "\n".join(out)
 
@@ -345,6 +359,7 @@ tempo: start, end, amount (speed of the video there: 0.33 = 3 times slower, 2 = 
 grey: start, end (the picture turns black and white there; captions keep their colour)
 music: start, end, name, amount (0.3 = under a voice). A song longer than its file starts over
 arrow: start, end, x, y (a red circle at that place on the 1080x1920 screen with an arrow tapping it)
+overlay: start, end, name (title: big lines, the last one colored. list: a heading, then 1-5 things that get ticked off. counter: the number in line 1 counts up, line 2 says what it is. name: a name tag, line 2 is who they are. progress: a bar that fills while it is on), lines (at most 40 letters each), x and y (its middle on the 1080x1920 screen), amount (size, 1 = normal), hex (color, RRGGBB)
 level: amount (loudness of the video's own sound in the whole clip, 0-2, 1 = normal)
 volume: start, end, amount (another loudness for the video's own sound in that part only, 0-2, 0 = silent)
 trim: start, end (cuts that part out of the clip; every later time moves earlier)
@@ -354,7 +369,7 @@ template: name. font: name, empty for the template's own
 place: amount (moves all captions: their middle in pixels from the top of the 1920 high clip; 960 is the middle, above 1500 apps cover them; 0 = the template's own place)
 delete: id""",
      "inputSchema": {"type": "object", "required": ["action", "why"], "additionalProperties": False, "properties": {
-         "action": {"enum": [*ROWS, "level", "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM, "x": NUM, "y": NUM, "on": {"type": "boolean"},
+         "action": {"enum": [*(k for k in ROWS if k != "note"), "level", "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM, "x": NUM, "y": NUM, "on": {"type": "boolean"}, "hex": template.COLOUR,
          "cam": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "game_x": NUM,
          "lines": {"type": "array", "items": {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
              "text": TEXT, "color": {"enum": list(pov_style.KEYS), "description": "only when the captions in result start with a [color]"}}}},
@@ -638,6 +653,9 @@ How to work
 - A small request ("delete the second boom") gets just that change. An open one ("edit this") gets a full pass: look at the footage first, choose the one punch moment, cut dead air, fix captions, then place the camera change, zooms, flash and sounds, then check 1 or 2 moments with result.
 - Follow the template's rules for the look and pace. Same style, not the same edit: the hook wording, punch, accent words and sounds come from this clip's own moment, and must differ from the recent edits listed.
 - If result shows the camera box missing the face or cutting it, or the streamer's small camera inside the gameplay, fix the framing first: look at one time to measure it.
+- Notes from the user are pinned to a part of the timeline. When the request asks for them, do them one at a time: change only that part and what the note names, then delete the note, so the user sees it is finished. If one cannot be done, leave it there and say why at the end. Otherwise leave notes alone.
+- When someone says the same line again because the first try went wrong, a full pass keeps the last good try and trims the earlier ones.
+- Overlays are motion graphics. At most 2 in a clip, on facts that are said or visible, clear of faces and captions, and only when the user, a note or the template asks for them.
 - Trim before you time anything else, because a trim moves everything after it.
 
 Always
@@ -711,7 +729,7 @@ def launch(me, port):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=tempfile.gettempdir())
 
 
-EFFECTS = ("sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y", "cap_x")
+EFFECTS = ("graphics", "sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y", "cap_x")
 
 
 def clean(job, first):

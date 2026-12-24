@@ -102,7 +102,7 @@ def fetch(link, folder):
     return info.get("title") or "Video", info.get("uploader") or info.get("channel") or "", info["duration"], glob.glob(os.path.join(folder, "sound.*"))[0], clip_tools.load_words(file) if file else [], heat
 
 
-def listen(audio, windows, folder, fast=False):
+def listen(audio, windows, folder, fast=False, language=None):
     """Words of a few parts of a long recording: the parts are joined so the speech model loads once, then put back on their times.
     fast = four times quicker but it misses words: enough to find moments, not for captions."""
     parts, at, out = "", 0, []
@@ -111,7 +111,7 @@ def listen(audio, windows, folder, fast=False):
     wav = os.path.join(folder, "parts.wav")
     tool("ffmpeg", "-v", "error", "-y", "-i", audio, "-filter_complex", parts + "".join(f"[p{i}]" for i in range(len(windows))) + f"concat=n={len(windows)}:v=0:a=1[a]",
          "-map", "[a]", "-ar", "16000", "-ac", "1", wav, why="The sound could not be read")
-    tool(*config.WHISPER, wav, "--model", "base", "--compute_type", "int8", *(("--batched", "True", "--batch_size", "8") if fast else ()), "--word_timestamps", "True", "--output_format", "json", "--output_dir", folder, why="The speech could not be read")
+    tool(*config.WHISPER, wav, "--model", "base", "--compute_type", "int8", *(("--batched", "True", "--batch_size", "8") if fast else ()), *(("--language", language) if language else ()), "--word_timestamps", "True", "--output_format", "json", "--output_dir", folder, why="The speech could not be read")
     words = clip_tools.load_words(os.path.join(folder, "parts.json"))
     for a, b in windows:
         out += [(s - at + a, e - at + a, w) for s, e, w in words if at <= s < at + b - a]

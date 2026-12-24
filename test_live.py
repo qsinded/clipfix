@@ -45,6 +45,27 @@ class Edits(unittest.TestCase):
         self.do("zoom", id=self.ids["zooms"][0], amount=1.5)
         self.assertEqual(self.job["zooms"], [[19, 31, 1.5, 0.5, 1]])
 
+    def test_graphics_can_be_added_changed_and_cut(self):
+        self.do("overlay", start=2, end=5, name="list", lines=[{"text": "TO DO"}, {"text": "roll"}])
+        self.assertEqual(self.job["graphics"], [[12, 15, "list", "TO DO\nroll", 540, 760, 1, "FFD23F"]])
+        i = self.ids["graphics"][0]
+        self.do("overlay", id=i, y=500, hex="00FF00")
+        self.assertEqual(self.job["graphics"][0][5:], [500, 1, "00FF00"])
+        self.assertIn(f"{i} overlay (list) 2.00-5.00: TO DO / roll", live.describe(self.job, self.ids))
+        self.bad("Overlays:", "overlay", start=2, end=5, name="spin", lines=[{"text": "a"}])
+        self.bad("needs lines", "overlay", start=2, end=5, name="title")
+        self.do("trim", start=1.5, end=5.5)
+        self.assertEqual((self.job["graphics"], self.ids["graphics"]), ([], []))
+
+    def test_claude_finishes_the_users_notes_but_writes_none(self):
+        self.job["asks"] = [[12, 14, "make this louder"], [15, 16, ""]]
+        self.ids = live.label(self.job)
+        self.assertIn("n1 note from the user 2.00-4.00: “make this louder”", live.describe(self.job, self.ids))
+        self.assertNotIn("n2", live.describe(self.job, self.ids))
+        self.bad("Unknown action", "note", start=1, end=2)
+        self.assertEqual(self.do("delete", id="n1")[0], "Finished your note")
+        self.assertEqual(self.job["asks"], [[15, 16, ""]])
+
     def test_slow_motion(self):
         self.do("tempo", start=4, end=5, amount=0.25)            # source 14-15 now takes 4 s
         self.assertEqual(self.job["speed"], [[14, 15, 0.25]])

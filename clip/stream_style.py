@@ -22,7 +22,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, flashes, frame_rate, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
+from pov_style import BAR, DEBLOCK, align, bar_of, flashes, frame_rate, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -113,6 +113,8 @@ def build(job):
             add(4, 0, stop, f"\\pos(540,{y:.0f})\\fs{hook_size}\\bord9\\shad3", text)
     for a, b, tags, shape in flashes(job, top) + marks(job):
         add(1, a, b, tags, shape)
+    for a, b, tags, body, name in graphics(job):
+        add(4, a, b, tags, body, name)
     if job.get("credit"):
         add(4, 0, end, "\\pos(540,1500)\\fs44\\bord4\\1a&H40&", job["credit"])
     faces = []

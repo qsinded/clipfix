@@ -19,6 +19,8 @@ moves along, because all other times are seconds of the source too. In slow moti
 Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
 "voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper, 2 = twice as loud).
 "vol": [[start, end, 0.5]] another loudness for the video's own sound in that part, instead of "voice" (0 = silent).
+"graphics": [[start, end, kind, text, middle x, middle y, size, "RRGGBB"]]: motion graphics; kind is one of GRAPHICS, lines of text end in \\n.
+  title: big lines, the last one in colour. list: a heading and things that get ticked off. counter: the number in line 1 counts up. name: a name tag. progress: a bar that fills.
 "vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
@@ -87,6 +89,105 @@ def marks(job):
         for k in range(math.ceil(max(b - a, 0) / 0.3 - 1e-6)):
             near, far = "0,0", f"{side * 60},-60"
             out.append((a + 0.3 * k, min(a + 0.3 * (k + 1), b), tags(f"move({far},{near},0,300)" if k % 2 else f"move({near},{far},0,300)"), f"m {arrow[0]} l " + " ".join(arrow[1:])))
+    return out
+
+
+GRAPHICS, INK = ("title", "list", "counter", "name", "progress"), "Poppins ExtraBold"
+
+
+def rounded(w, h, r):
+    """The points of a box with round corners around 0,0."""
+    w, h, r = w / 2, h / 2, min(r, w / 2, h / 2)
+    corners = ((w - r, r - h, -90), (w - r, h - r, 0), (r - w, h - r, 90), (r - w, r - h, 180))
+    at = [f"{x + r * math.cos(math.radians(d + 15 * k)):.0f} {y + r * math.sin(math.radians(d + 15 * k)):.0f}" for x, y, d in corners for k in range(7)]
+    return f"m {at[0]} l " + " ".join(at[1:])
+
+
+def graphic_parts(g, long, fit=1):
+    """One motion graphic that is on for `long` seconds: (width, height, [(from, to, ASS tags, text or drawing)]), times from its own start.
+    Only tags the preview in the app draws too: pos, move, fad and plain colours."""
+    _, _, kind, text, cx, cy, k, colour = g
+    k, accent, out = k * fit, colour[4:] + colour[2:4] + colour[:2], []
+    lines = [re.sub(r"\s+", " ", l).strip() for l in text.replace("{", "(").replace("}", ")").replace("\\", "/").split("\n") if l.strip()]
+    wide = lambda t, size: FONTS[INK]["wide"](t) * len(t) * size
+    white, dark, dim = "FFFFFF", "17120F", "8C837C"
+
+    def put(a, b, x, y, body, look, slide=(0, 0), fade=None):
+        x, y = cx + x, cy + y
+        place = f"\\move({x + slide[0]:.0f},{y + slide[1]:.0f},{x:.0f},{y:.0f},0,220)" if any(slide) else f"\\pos({x:.0f},{y:.0f})"
+        into, away = fade if fade else (150, 150 if b >= long else 0)
+        if b > a:
+            out.append((a, b, f"{place}\\shad0\\blur0\\fsp0\\i0\\fad({into},{away}){look}", body))
+    say = lambda a, b, x, y, t, size, c, left=False, edge=0, **more: put(a, b, x, y, t, f"\\an{4 if left else 5}\\fn{INK}\\b0\\fs{size:.0f}\\1c&H{c}&\\3c&H000000&\\bord{edge * k:.0f}", **more)
+    box = lambda a, b, x, y, shape, c, **more: put(a, b, x, y, shape, f"\\an7\\bord0\\1c&H{c}&\\p1", **more)
+
+    if kind == "title":
+        sizes = [min(130 * k, 130 * k * 960 / wide(l, 130 * k)) for l in lines]
+        w, h = max(wide(l, s) for l, s in zip(lines, sizes)) + 20 * k, sum(sizes)
+        y = -h / 2
+        for i, (l, s) in enumerate(zip(lines, sizes)):
+            say(min(0.15 * i, long / 2), long, 0, y + s / 2, l, s, accent if i == len(lines) - 1 else white, edge=8, slide=(0, 60 * k))
+            y += s
+    elif kind == "list":
+        head, items, s, row, pad = lines[0], lines[1:], 60 * k, 88 * k, 46 * k
+        w, h = max(wide(head, 66 * k), *(wide(t, s) + 76 * k for t in items), 0) + 2 * pad, row * len(lines) + pad
+        box(0, long, 0, 0, rounded(w + 10 * k, h + 10 * k, 34 * k), accent)
+        box(0, long, 0, 0, rounded(w, h, 30 * k), dark)
+        left, y = pad - w / 2, (pad + row - h) / 2
+        say(0, long, left, y, head, 66 * k, accent, True)
+        tick = "m " + " l ".join(f"{px * k:.0f} {py * k:.0f}" for px, py in ((-13, 1), (-8, -5), (-3, 1), (9, -12), (14, -6), (-3, 12)))
+        for i, t in enumerate(items):
+            y, on = y + row, 0.3 + i * min(0.7, long * 0.6 / len(items))
+            box(0, on, left + 25 * k, y, rounded(50 * k, 50 * k, 25 * k), dim)
+            say(0, on, left + 76 * k, y, t, s, dim, True)
+            box(on, long, left + 25 * k, y, rounded(50 * k, 50 * k, 25 * k), accent, fade=(0, 150))
+            box(on, long, left + 25 * k, y, tick, dark, fade=(0, 150))
+            say(on, long, left + 76 * k, y, t, s, white, True, fade=(0, 150))
+    elif kind == "counter":
+        big, small, m = 190 * k, 70 * k, re.search(r"\d[\d,]*(?:\.(\d+))?", lines[0])
+        w, h = max(wide(lines[0], big), *(wide(l, small) for l in lines[1:]), 0), big + small * len(lines[1:])
+        y, steps = (big - h) / 2, max(round(min(1.2, long * 0.6) * 20), 1)
+        for i in range(steps if m else 0):
+            n = float(m[0].replace(",", "")) * (1 - (1 - i / steps) ** 3)
+            now = f"{n:{',' if ',' in m[0] else ''}.{len(m[1] or '')}f}"
+            say(i / 20, (i + 1) / 20, 0, y, lines[0][:m.start()] + now + lines[0][m.end():], big, accent, edge=9, fade=(150 if not i else 0, 0))
+        say(steps / 20 if m else 0, long, 0, y, lines[0], big, accent, edge=9, fade=(0, 150))
+        for i, l in enumerate(lines[1:]):
+            say(0, long, 0, big - h / 2 + small * (i + 0.5), l, small, white, edge=6)
+    elif kind == "name":
+        sizes = [(76 if not i else 50) * k for i in range(len(lines))]
+        w, h, come = max(wide(l, s) for l, s in zip(lines, sizes)) + 96 * k, sum(sizes) + 40 * k, {"slide": (-260, 0)}
+        box(0, long, 0, 0, rounded(w, h, 20 * k), dark, **come)
+        box(0, long, 24 * k - w / 2, 0, rounded(16 * k, h - 36 * k, 8 * k), accent, **come)
+        y = 20 * k - h / 2
+        for i, (l, s) in enumerate(zip(lines, sizes)):
+            say(0, long, 56 * k - w / 2, y + s / 2, l, s, accent if i else white, True, **come)
+            y += s
+    else:
+        label, s, thick = " ".join(lines), 64 * k, 44 * k
+        w, h = max(780 * k, wide(label, s) + wide("100%", s) + 50 * k), s + thick + 16 * k
+        y, steps, full = (h - thick) / 2, min(max(round(long * 0.85 * 15), 1), 150), long * 0.85
+        say(0, long, -w / 2, (s - h) / 2, label, s, white, True, edge=6)
+        box(0, long, 0, y, rounded(w + 12 * k, thick + 12 * k, thick), white)
+        box(0, long, 0, y, rounded(w, thick, thick), dark)
+        for i in range(steps + 1):
+            a, b, part = full * i / steps, full * (i + 1) / steps if i < steps else long, i / steps
+            wide_now = max(w * part, thick)
+            box(a, b, (wide_now - w) / 2, y, rounded(wide_now, thick, thick), accent, fade=(0, 150 if b >= long else 0))
+            now = f"{part * 100:.0f}%"
+            say(a, b, w / 2 - wide(now, s), (s - h) / 2, now, s, accent, True, edge=6, fade=(0, 150 if b >= long else 0))
+    return (w, h, out) if w <= 1000.5 else graphic_parts(g, long, fit * 1000 / w)
+
+
+def graphics(job):
+    """[(start, end, tags, body, name)] in clip time for every motion graphic. "drawn": made before, for a single frame (its clock is not the graphic's)."""
+    if "drawn" in job:
+        return job["drawn"]
+    segs, out = play(job), []
+    for n, g in enumerate(job.get("graphics", [])):
+        a, b = out_time(segs, g[0]), out_time(segs, g[1])
+        if b - a >= 0.05:
+            out += [(a + x, a + y, tags, body, f"g{n}") for x, y, tags, body in graphic_parts(g, b - a)[2]]
     return out
 
 
@@ -231,6 +332,8 @@ def build(job):
         add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
     for a, b, tags, shape in flashes(job, top) + marks(job):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
+    for a, b, tags, body, name in graphics(job):
+        add(4, a, b, "Bar", f"{{{tags}}}{body}", name)
     for n, c in enumerate(job["caps"]):   # its number goes in the name field, for the app
         hs = [keys[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
         y, t0, t1 = c.get("y", job.get("cap_y", CAP_Y)) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
@@ -370,7 +473,7 @@ def main(jobfile, out, sound_only=False):
     open(ass, "w", encoding="utf8").write(build(job))
     parts, f = job["segs"] + ([job["card"]] if "card" in job else []), ""
     hold, cam, top = job.get("hold", 0), job.get("cam"), bar_of(job)
-    fonts = fonts_here() if job.get("font") else ""
+    fonts = fonts_here() if job.get("font") or graphics(job) else ""
     fps = frame_rate(job["src"]) if job.get("speed") else None
     for i, (a, b) in enumerate(parts):
         card = i >= len(job["segs"])

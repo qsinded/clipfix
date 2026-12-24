@@ -164,6 +164,15 @@ def check(job, original):
         need(m[2] in have, f"This file is gone from the media folder: {m[2]}")
         need(0 <= m[3] <= 1080 and 0 <= m[4] <= 1920 and 40 <= m[5] <= 3000, "A picture or video must stay on the screen")
         need(0 <= m[6] <= 2 and 0 <= m[7] <= 36000, "The volume of a video must be between 0 and 200%")
+    for g in job.get("graphics", []):
+        need(len(g) == 8 and all(type(n) in (int, float) for n in (*g[:2], *g[4:7])) and 0 <= g[0] < g[1], "A graphic must end after it starts")
+        need(g[2] in pov_style.GRAPHICS, f"Unknown graphic: {g[2]}")
+        lines = [l for l in g[3].split("\n") if l.strip()] if isinstance(g[3], str) else []
+        need(1 <= len(lines) <= 6 and all(len(l) <= 40 for l in lines), "A graphic needs 1 to 6 lines of text, each at most 40 letters")
+        need(0 <= g[4] <= 1080 and 0 <= g[5] <= 1920 and 0.3 <= g[6] <= 2, "A graphic must stay on the screen")
+        need(re.fullmatch("[0-9A-Fa-f]{6}", str(g[7])), "A graphic needs a color")
+    for n in job.get("asks", []):
+        need(len(n) == 3 and all(type(t) in (int, float) for t in n[:2]) and 0 <= n[0] < n[1] and isinstance(n[2], str) and len(n[2]) <= 500, "A note is at most 500 letters")
     need("vid_y" not in job or type(job["vid_y"]) in (int, float) and -1920 <= job["vid_y"] <= 1920, "The video must stay on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
@@ -294,7 +303,30 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+
+
+def save_style(q):
+    """Change a template from its card in the app, or, with a name, keep the changes as a new one."""
+    if q["key"] not in STYLES:
+        raise ValueError("This template is gone")
+    with live.lock:
+        key = template.save(None if q.get("name") else q["key"], q.get("name") or "", q["key"], q["changes"], STYLES)
+    return {"key": key, "style": STYLES[key]}
+
+
+def hear(data):
+    """What is said in a short recording from the microphone. It is not kept."""
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "in"), "wb") as f:
+            f.write(base64.b64decode(data))
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", os.path.join(tmp, "in")], capture_output=True, text=True)
+        if "audio" not in r.stdout:
+            raise ValueError("Nothing was recorded. Check the microphone.")
+        text = " ".join(w.strip() for _, _, w in moments.listen(os.path.join(tmp, "in"), [(0, 120)], tmp, language="en"))
+    if not text:
+        raise ValueError("No words were heard. Try again closer to the microphone.")
+    return text[:500]
 
 
 def wave(video, a, b):
@@ -353,7 +385,8 @@ def frame_job(job, t):
             guests.append({**g, "start": start, "at": g["at"] + pov_style.out_time(segs, start) - pov_style.out_time(segs, g["start"])})
     media = [[max(m[0], cut[0][0]), min(m[1], cut[-1][1]), *m[2:6], 0, round(m[7] + pov_style.out_time(segs, max(m[0], cut[0][0])) - pov_style.out_time(segs, m[0]), 3)]
              for m in job.get("media", []) if m[0] < cut[-1][1] and m[1] > cut[0][0]]
-    job.update(segs=cut, guests=guests, sfx=[], music=[], media=media)
+    drawn = [[max(a - first, 0), b - first, *rest] for a, b, *rest in pov_style.graphics(job) if b > first and a < t + 0.3]
+    job.update(segs=cut, guests=guests, sfx=[], music=[], media=media, drawn=drawn)
     return job, t - first
 
 
@@ -472,7 +505,7 @@ class Handler(BaseHTTPRequestHandler):
             if at == "/api/clips":
                 return self.reply(clips())
             if at == "/api/setup":
-                return self.reply({"styles": STYLES, "music": music(), "media": pov_style.media(), "packed": config.PACKED, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
+                return self.reply({"styles": STYLES, "music": music(), "media": pov_style.media(), "packed": config.PACKED, "ours": template.OURS, "graphics": pov_style.GRAPHICS, "sfx": {k: {"lead": v[1], "vol": v[2]} for k, v in pov_style.SFX.items()},
                                    "fonts": {k: {"above": v["above"], "below": v["below"], "file": os.path.basename(v["file"]) if v["file"].startswith(font_info.HERE) else None}
                                              for k, v in font_info.FONTS.items()}})
             if at == "/api/render":
@@ -497,6 +530,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"file": add_music(q["name"], q["data"]), "music": music()})
         if post and at == "/api/media":
             return self.reply({"file": add_media(q["name"], q["data"]), "media": pov_style.media()})
+        if post and at == "/api/style":
+            return self.reply(save_style(q))
+        if post and at == "/api/listen":
+            return self.reply({"text": hear(q["data"])})
         if post and at == "/api/stop":
             live.stop(q.get("clip"))
             return self.reply({})

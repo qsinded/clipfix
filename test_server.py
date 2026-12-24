@@ -75,6 +75,36 @@ class Rules(unittest.TestCase):
         self.bad(segs=[[20, 10]])
         self.bad(segs=[])
 
+    def test_graphics_and_notes(self):
+        g = [11, 12, "title", "HI\nYOU", 540, 800, 1, "FFD23F"]
+        server.check(job(graphics=[g], asks=[[11, 12, "make it bigger"], [11, 12, ""]]), job())
+        for at, wrong in ((1, 11), (2, "spin"), (3, ""), (3, "a\n" * 7), (3, "x" * 41), (3, 5), (4, -1), (5, 2000), (6, 3), (7, "red"), (7, "FFD23F&")):
+            self.bad(graphics=[[*g[:at], wrong, *g[at + 1:]]])
+        self.bad(graphics=[g[:5]])
+        self.bad(asks=[[12, 11, "x"]])
+        self.bad(asks=[[11, 12, "x" * 501]])
+
+    def test_a_template_is_changed_or_copied_from_the_style_card(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.template, "STYLES", tmp), mock.patch.dict(server.STYLES), mock.patch.dict(server.stream_style.LOOKS):
+            made = server.save_style({"key": "seam", "name": "Mine", "changes": {"color": "00FF00"}})
+            self.assertEqual((made["key"], made["style"]["color"], server.STYLES["mine"]["font"]), ("mine", "00FF00", server.STYLES["seam"]["font"]))
+            self.assertEqual(server.save_style({"key": "mine", "changes": {"zoom": 1.3}})["key"], "mine")
+            self.assertEqual(server.STYLES["mine"]["zoom"], 1.3)
+            for q in ({"key": "seam", "changes": {"zoom": 1.3}}, {"key": "gone", "changes": {"zoom": 1.3}}, {"key": "mine", "changes": {"zoom": 9}}):
+                with self.assertRaises(ValueError):
+                    server.save_style(q)
+
+    def test_a_spoken_note_is_written_with_spaces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=1", f"{tmp}/a.wav"], check=True)
+            with open(f"{tmp}/a.wav", "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+        with mock.patch.object(server.moments, "listen", return_value=[(0, 1, "cut"), (1, 2, "this")]) as listen:
+            self.assertEqual(server.hear(data), "cut this")
+        self.assertEqual(listen.call_args.kwargs, {"language": "en"})   # a few seconds are too short to guess it: English came back as Malay
+        with self.assertRaisesRegex(ValueError, "Nothing was recorded"):
+            server.hear(base64.b64encode(b"junk").decode())
+
     def test_zooms_flashes_and_font(self):
         server.check(job(zooms=[[11, 12, 1.2]], flashes=[[11, "red"]], font="Anton"), job())
         server.check(job(zooms=[[11, 12, 1.2, 0.5, 1]]), job())
