@@ -140,7 +140,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   </div>
   <div data-tab="effects">
   <p>Each one starts at the yellow line.</p>
-  <div class="pick"><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button><button id="addbig">Add big camera</button></div>
+  <div class="pick"><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addfast" title="Twice as fast from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add speed up</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button><button id="addbig">Add big camera</button></div>
   </div>
   <div data-tab="template">
   <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="redoedit" title="Claude edits this clip again in the template you picked. The old effects go, and cuts, captions and the white bar can change too. You can undo all of it.">Redo the edit</button><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><details><summary>What this template does</summary><div id="tpl"></div></details>
@@ -1066,7 +1066,7 @@ $('tl').addEventListener('contextmenu', e => {
   const list = [
     ...(cut ? [['Split here', split, inside], ['Cut off this piece’s start', () => cutTo(+i, 0, t), inside], ['Cut off this piece’s end', () => cutTo(+i, 1, t), inside], ['Delete this piece', () => remove(), job.segs.length > 1]] : []),
     ...(sound ? [['Split here', split, true]] : []), ...(row && !cut ? [['Delete', () => remove(), true]] : []), null,
-    ...[['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
+    ...[['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add speed up here', 'addfast'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
   $('menu').replaceChildren(...list.map(x => {
     if (!x) return document.createElement('hr')
     const b = document.createElement('button'); b.textContent = x[0]; b.disabled = !x[2]; b.setAttribute('role', 'menuitem')
@@ -1216,7 +1216,14 @@ addEventListener('drop', e => {
 $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
 $('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
 $('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
-$('addspeed').onclick = () => edit(() => { const a = round(toSrc(Math.min(now(), total() - .5))), end = job.segs.find(s => a < s[1])[1]; (job.speed ||= []).push([a, round(Math.min(a + .7, end)), .3333]); sel = {row: 'speed', i: job.speed.length - 1} })
+function addSpeed(rate, len) {   // len: seconds of the footage; it stops where the piece ends or another speed starts
+  const a = round(toSrc(Math.min(now(), total() - .5))), all = job.speed || [], on = all.findIndex(s => a >= s[0] && a < s[1])
+  if (on >= 0) { sel = {row: 'speed', i: on}; draw(); return say('This part already has a speed. Change it above the timeline.') }
+  const end = Math.min(a + len, job.segs.find(s => a < s[1])[1], ...all.filter(s => s[0] > a).map(s => s[0]))
+  return edit(() => { (job.speed ||= []).push([a, round(end), rate]); sel = {row: 'speed', i: job.speed.length - 1} })
+}
+$('addspeed').onclick = () => addSpeed(.3333, .7)
+$('addfast').onclick = () => addSpeed(2, 2)
 $('addbw').onclick = () => edit(() => { (job.bw ||= []).push([round(toSrc(Math.min(now(), total() - .5))), job.segs.at(-1)[1]]); sel = {row: 'bw', i: job.bw.length - 1} })
 $('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
 $('addmark').onclick = () => edit(() => { const a = round(toSrc(now())); (job.marks ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), 975, 900]); sel = {row: 'marks', i: job.marks.length - 1} })
