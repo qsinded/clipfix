@@ -602,11 +602,12 @@ function side(file, at, keep, loop = false) {   // friends' cameras and round fa
 function fit([x, y, w, h], W, H) { const [a, b] = w * H / W <= h ? [w, w * H / W] : [h * W / H, h]; return [x + (w - a) / 2, y + (h - b) / 2, a, b] }
 const pic = (v, box, ...to) => v.readyState > 1 && ctx.drawImage(v, ...box, ...to)
 let corners
-function grey() {   // like grey() in the renderer
-  ctx.save(); ctx.filter = 'grayscale(1) contrast(1.3) brightness(.95)'; ctx.drawImage($('cv'), 0, 0); ctx.restore()
-  if (!corners) {
-    const far = Math.hypot(540, 960); corners = ctx.createRadialGradient(540, 960, 0, 540, 960, far)
-    for (let i = 0; i <= 10; i++) corners.addColorStop(i / 10, `rgba(0,0,0,${1 - Math.cos(Math.PI / 4.4 * i / 10) ** 4})`)
+let tint = null   // {i, k}: the strength of black and white while its slider is dragged
+function grey(k) {   // like grey() in the renderer; k = strength
+  ctx.save(); ctx.filter = `grayscale(${k}) contrast(${1 + .3 * k}) brightness(${1 - .05 * k})`; ctx.drawImage($('cv'), 0, 0); ctx.restore()
+  if (corners?.k != k) {
+    const far = Math.hypot(540, 960); corners = ctx.createRadialGradient(540, 960, 0, 540, 960, far); corners.k = k
+    for (let i = 0; i <= 10; i++) corners.addColorStop(i / 10, `rgba(0,0,0,${1 - Math.cos(Math.PI / 4.4 * k * i / 10) ** 4})`)
   }
   ctx.fillStyle = corners; ctx.fillRect(0, 0, 1080, 1920)
 }
@@ -648,7 +649,8 @@ function paint() {
       }
     }
   }
-  if (job.bw?.some(inside)) grey()
+  const pale = Math.max(0, ...(job.bw || []).map((b, i) => !inside(b) ? 0 : tint?.i == i ? tint.k : b[2] ?? 1))   // where two overlap, the stronger one counts
+  if (pale) grey(pale)
   drawMedia(o)
   drawSubs(o)
   drawFrame(o)
@@ -798,6 +800,7 @@ function toggle() {
 }
 
 // ---- timeline and side panel
+const strength = w => w[2] == null ? '' : ` ${Math.round(w[2] * 100)}%`
 const ROWS = {asks: 'Your notes', graphics: 'Graphics', media: 'Media', segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
 function rowsNow() { const used = new Set(['segs', 'vol', ...items().map(it => it.lane || it.row)]); return Object.keys(ROWS).filter(r => used.has(r)) }   // only rows with something on them
 const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
@@ -814,9 +817,9 @@ function items() {
     ...(job.vol || []).map((v, i) => ({row: 'vol', i, a: v[0], z: v[1], name: v[2] ? Math.round(v[2] * 100) + '%' : 'silent', colour: v[2] ? '#2f7fb866' : '#b3322c66'})),
     ...(job.speed || []).map((s, i) => ({row: 'speed', i, a: s[0], z: s[1], name: paceName(s[2]), colour: s[2] < 1 ? '#0f766e' : '#a16207'})),
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
-    ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
+    ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1] + strength(f), colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
     ...(job.marks || []).map((m, i) => ({row: 'marks', i, a: m[0], z: m[1], name: 'circle', colour: '#c2141b'})),
-    ...(job.bw || []).map((b, i) => ({row: 'bw', i, a: b[0], z: b[1], name: 'black and white', colour: 'linear-gradient(90deg,#111,#666)'})),
+    ...(job.bw || []).map((b, i) => ({row: 'bw', i, a: b[0], z: b[1], name: 'black and white' + strength(b), colour: 'linear-gradient(90deg,#111,#666)'})),
   ]
 }
 let zoomed = 1   // how many times longer than its box the timeline is
@@ -990,6 +993,13 @@ function picked(el) {
     const s = el('select', '', {}); s.setAttribute('aria-label', 'Flash color')
     s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
     s.onchange = () => edit(() => { job.flashes[it.i][1] = s.value }); p.append(s)
+  }
+  if (it.row == 'flashes' || it.row == 'bw') {
+    const w = job[it.row][it.i], v = el('input', '', {width: '140px', verticalAlign: 'middle'}), much = el('span', '', {}, `${Math.round((w[2] ?? 1) * 100)}%`)
+    Object.assign(v, {type: 'range', min: 10, max: 100, step: 5, value: (w[2] ?? 1) * 100}); v.setAttribute('aria-label', 'Strength'); v.dataset.key = 'picked.strength'
+    v.oninput = () => { much.textContent = v.value + '%'; if (it.row == 'bw') { tint = {i: it.i, k: v.value / 100}; $('exact').hidden = true } }
+    v.onchange = async () => { await edit(() => { w.splice(2, 1, ...(v.value < 100 ? [v.value / 100] : [])) }); tint = null }
+    p.append('  Strength ', v, ' ', much)
   }
   if (it.row == 'caps') {
     const c = job.caps[it.i], b = capMid(it.i), add = (name, go) => { const x = el('button', '', {marginLeft: '4px'}, name); x.dataset.key = `picked.${name}`; x.onclick = go; p.append(x) }

@@ -12,8 +12,8 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 "no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
-Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"; two more numbers, 0-1 across and 0-1 down, aim it: [start, end, 1.2, 0.5, 1] shows the bottom middle). Flashes: "flashes": [[t, "white"], [t, "red"]].
-Black and white: "bw": [[start, end]] takes the colour out of the picture there; bar, captions and flashes keep theirs.
+Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"; two more numbers, 0-1 across and 0-1 down, aim it: [start, end, 1.2, 0.5, 1] shows the bottom middle). Flashes: "flashes": [[t, "white"], [t, "red"]]. A third number, 0.1-1, makes a flash weaker.
+Black and white: "bw": [[start, end]] takes the colour out of the picture there (a third number, 0.1-1, is how much); bar, captions and flashes keep theirs.
 Slow motion and fast parts: "speed": [[start, end, 0.33]] plays that part at that speed (0.33 = 3 times slower, 2 = twice as fast). Everything after it
 moves along, because all other times are seconds of the source too. In slow motion the video's own sound sinks away.
 Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
@@ -66,8 +66,9 @@ FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5)}   # colou
 def flashes(job, top):
     """[(start, end, tags, drawing)] in clip time: a colour over the picture that fades out, under the captions."""
     out, segs = [], play(job)
-    for t, name in job.get("flashes", []):
+    for t, name, *strong in job.get("flashes", []):
         colour, see, last = FLASH[name]
+        see = f"{round(255 - (255 - int(see, 16)) * (strong[0] if strong else 1)):02X}"
         a, b = out_time(segs, t), out_time(segs, t + last * rate_at(job, t))
         if b > a:
             out.append((a, b, f"\\an7\\pos(0,0)\\bord0\\shad0\\1c&H{colour}&\\1a&H{see}&\\fad(0,{round((b - a) * 1000)})\\p1", f"m 0 {top} l 1080 {top} 1080 1920 0 1920"))
@@ -422,14 +423,19 @@ def close_up(job, zoom):
 
 def grey(job):
     """Filters that make the picture black and white, with strong contrast and dark corners, during "bw"."""
-    segs, on = play(job), []
+    segs, on = play(job), {}
     o = lambda t: out_time(segs, t)
     end = o(job["segs"][-1][1])
-    for a, b in job.get("bw", []):
+    for a, b, *strong in job.get("bw", []):
         if o(b) > o(a):   # up to the end = the very last frame too, which can lie a hair after it
-            on.append(f"gte(t,{o(a):.3f})" + ("" if o(b) >= end and "card" not in job else f"*lt(t,{o(b):.3f})"))
-    when = f":enable='{'+'.join(on)}'"
-    return f"hue=s=0{when},eq=contrast=1.3:brightness=-0.03{when},vignette=PI/4.4{when}," if on else ""
+            on.setdefault(strong[0] if strong else 1, []).append(f"gte(t,{o(a):.3f})" + ("" if o(b) >= end and "card" not in job else f"*lt(t,{o(b):.3f})"))
+    out, taken = "", ""
+    for k in sorted(on, reverse=True):   # where two overlap, the stronger one counts
+        now = "+".join(on[k])
+        when = f":enable='({now})*not({taken})'" if taken else f":enable='{now}'"
+        out += f"hue=s={1 - k:.4g}{when},eq=contrast={1 + 0.3 * k:.4g}:brightness={-0.03 * k:.4g}{when},vignette=PI/4.4*{k:.4g}{when},"
+        taken += ("+" if taken else "") + now
+    return out
 
 
 def own_sound(job):

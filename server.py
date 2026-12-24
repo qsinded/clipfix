@@ -137,7 +137,8 @@ def check(job, original):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
         need(len(aim) in (0, 2) and all(type(n) in (int, float) and 0 <= n <= 1 for n in aim), "A zoom must be aimed at a part of the video")
     for w in job.get("bw", []):
-        need(len(w) == 2 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "Black and white must end after it starts")
+        need(len(w) in (2, 3) and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "Black and white must end after it starts")
+        need(len(w) == 2 or 0.1 <= w[2] <= 1, "The strength of black and white is between 10% and 100%")
     for w in job.get("speed", []):
         need(len(w) == 3 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "A speed change must end after it starts")
         need(0.1 <= w[2] <= 8, "A speed is between 0.1 (10 times slower) and 8 (8 times faster)")
@@ -145,8 +146,9 @@ def check(job, original):
     need(all(a[1] <= b[0] for a, b in zip(fast, fast[1:])), "Two speed changes cannot overlap. Move or shorten one first.")
     need(all(0 <= n[0] < n[1] for n in job.get("notes", [])), "A story note must end after it starts")
     need(all(0 <= g["start"] < g["end"] and g["at"] >= 0 for g in job.get("guests", [])), "A friend's camera must end after it starts")
-    for t, name in job.get("flashes", []):
+    for t, name, *strong in job.get("flashes", []):
         need(name in pov_style.FLASH and t >= 0, f"Unknown flash: {name}")
+        need(not strong or len(strong) == 1 and type(strong[0]) in (int, float) and 0.1 <= strong[0] <= 1, "The strength of a flash is between 10% and 100%")
     for m in job.get("marks", []):
         need(len(m) == 4 and all(type(n) in (int, float) for n in m) and 0 <= m[0] < m[1], "A circle must end after it starts")
         need(90 <= m[2] <= 990 and 90 <= m[3] <= 1830, "The circle must be on the screen")

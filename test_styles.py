@@ -114,6 +114,19 @@ class Styles(unittest.TestCase):
         self.assertIn("'gte(t,6.000)'", pov_style.grey({**j, "bw": [[12, 20]]}))
         self.assertEqual(pov_style.grey({**j, "bw": [[5, 9]]}), "")   # all of it was cut out
 
+    def test_effects_have_a_strength(self):
+        j = {"segs": [[0, 20]]}
+        full = pov_style.grey({**j, "bw": [[2, 12]]})
+        self.assertEqual(pov_style.grey({**j, "bw": [[2, 12, 1]]}), full)
+        half = pov_style.grey({**j, "bw": [[2, 12, 0.5]]})
+        self.assertIn("hue=s=0.5:", half)
+        self.assertIn("contrast=1.15:", half)
+        both = pov_style.grey({**j, "bw": [[2, 12, 0.5], [8, 15]]})   # where two overlap only the stronger one counts
+        self.assertIn("'gte(t,8.000)*lt(t,15.000)'", both)
+        self.assertIn("'(gte(t,2.000)*lt(t,12.000))*not(gte(t,8.000)*lt(t,15.000))'", both)
+        see = lambda f: pov_style.flashes({**j, "flashes": [f]}, 0)[0][2].split("1a&H")[1][:2]
+        self.assertEqual([see([2, "white"]), see([2, "white", 1]), see([2, "white", 0.5])], ["20", "20", "90"])
+
     def test_a_speed_change_moves_everything_after_it(self):
         j = {"segs": [[0, 4], [10, 20]], "speed": [[2, 12, 0.5]]}   # it runs across a cut
         self.assertEqual(pov_style.play(j), [[0, 2, 1], [2, 4, 0.5], [10, 12, 0.5], [12, 20, 1]])

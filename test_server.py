@@ -139,8 +139,10 @@ class Rules(unittest.TestCase):
         self.assertTrue(any("very low" in w for w in server.warnings(job(caps=moved(1600)), "")))
         for y in (-1, 1921, "960", None, True, float("nan")):
             self.bad(caps=moved(y))
-        server.check(job(vid_y=-300, bw=[[12, 20]]), job())
-        for w in ([12, 12], [-1, 5], [1], [1, "2"]):
+        server.check(job(vid_y=-300, bw=[[12, 20], [12, 20, 0.4]], flashes=[[11, "red", 0.4]]), job())
+        self.bad(flashes=[[11, "red", 0]])
+        self.bad(flashes=[[11, "red", "1"]])
+        for w in ([12, 20, 0], [12, 20, 1.1], [12, 20, "1"], [12, 20, 1, 1], [12, 12], [-1, 5], [1], [1, "2"]):
             self.bad(bw=[w])
         for y in (-1921, 1921, "0", None, True, float("nan")):
             self.bad(vid_y=y)

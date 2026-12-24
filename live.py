@@ -172,11 +172,16 @@ def apply(job, ids, q, heard=()):
         put("graphics", [a, b, q["name"], text, round(q.get("x", 540)), round(q.get("y", 760)), q.get("amount", 1), q.get("hex") or app.STYLES[job["look"]].get("accent", "FFD23F")])
         return f"Graphic: {text.splitlines()[0]}", o(a)
 
+    if kind in ("grey", "flash"):
+        strong = q.get("amount", old[2] if old and len(old) > 2 else 1)
+        need(isinstance(strong, (int, float)) and 0.1 <= strong <= 1, "amount is the strength, between 0.1 and 1")
+        strong = [strong] if strong != 1 else []
+
     if kind == "grey":
         if old:
             q = {"start": o(old[0]), "end": o(old[1]), **q}
         a, b = span()
-        put("bw", [a, b])
+        put("bw", [a, b, *strong])
         return "Black and white", o(a)
 
     if kind == "tempo":
@@ -222,7 +227,7 @@ def apply(job, ids, q, heard=()):
         t = to_src(segs, moment("start"), True) if "start" in q or not old else old[0]
         name = q.get("name") or (old and old[1]) or app.STYLES[job["look"]].get("flash", "white")
         need(name in pov_style.FLASH, "Flashes: " + ", ".join(pov_style.FLASH))
-        put("flashes", [t, name])
+        put("flashes", [t, name, *strong])
         return f"{name.capitalize()} flash", o(t)
 
     if kind == "trim":
@@ -327,9 +332,9 @@ def describe(job, ids):
     out += [f"{i} sound {o(s[0]):.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["sfx"], job.get("sfx", []))]
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
-    out += [f"{i} grey (black and white) {o(w[0]):.2f}-{o(w[1]):.2f}" for i, w in zip(ids["bw"], job.get("bw", []))]
+    out += [f"{i} grey (black and white) {o(w[0]):.2f}-{o(w[1]):.2f}{f', strength {w[2]}' if len(w) > 2 else ''}" for i, w in zip(ids["bw"], job.get("bw", []))]
     out += [f"{i} tempo {o(w[0]):.2f}-{o(w[1]):.2f}: {pace(w[2])}" for i, w in zip(ids["speed"], job.get("speed", []))]
-    out += [f"{i} flash {o(f[0]):.2f}: {f[1]}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
+    out += [f"{i} flash {o(f[0]):.2f}: {f[1]}{f', strength {f[2]}' if len(f) > 2 else ''}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
     out += [f"{i} arrow (red circle) {o(m[0]):.2f}-{o(m[1]):.2f}, at x {m[2]}, y {m[3]}" for i, m in zip(ids["marks"], job.get("marks", []))]
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
     out += [f"{i} volume {o(w[0]):.2f}-{o(w[1]):.2f}: the video's own sound at {w[2] * 100:.0f}%" for i, w in zip(ids["vol"], job.get("vol", []))]
@@ -354,9 +359,9 @@ caption: start, end, lines (1-3), hot (accent color), shout (bigger capitals)
 sound: start, name, amount (volume, 1 = normal)
 big: start, end (the camera grows)
 zoom: start, end, amount (1.05-1.6, a punch-in on the camera)
-flash: start, name (white or red)
+flash: start, name (white or red), amount (strength, 0.1-1, 1 = normal)
 tempo: start, end, amount (speed of the video there: 0.33 = 3 times slower, 2 = twice as fast; start and end are the part as it plays now, and everything after it moves). Under 0.8 s of footage is enough for slow motion
-grey: start, end (the picture turns black and white there; captions keep their colour)
+grey: start, end, amount (strength, 0.1-1: 1 = fully black and white, 0.5 = half the colour left) (captions keep their colour)
 music: start, end, name, amount (0.3 = under a voice). A song longer than its file starts over
 arrow: start, end, x, y (a red circle at that place on the 1080x1920 screen with an arrow tapping it)
 overlay: start, end, name (title: big lines, the last one colored. list: a heading, then 1-5 things that get ticked off. counter: the number in line 1 counts up, line 2 says what it is. name: a name tag, line 2 is who they are. progress: a bar that fills while it is on), lines (at most 40 letters each), x and y (its middle on the 1080x1920 screen), amount (size, 1 = normal), hex (color, RRGGBB)

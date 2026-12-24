@@ -66,6 +66,18 @@ class Edits(unittest.TestCase):
         self.assertEqual(self.do("delete", id="n1")[0], "Finished your note")
         self.assertEqual(self.job["asks"], [[15, 16, ""]])
 
+    def test_the_strength_of_an_effect(self):
+        self.do("grey", start=9, end=12, amount=0.4)
+        self.do("grey", id=self.ids["bw"][0], end=12.4)   # moving it keeps the strength
+        self.do("flash", start=6, name="red", amount=0.5)
+        self.do("flash", id=self.ids["flashes"][0], name="white")
+        self.assertEqual((self.job["bw"][0][2], self.job["flashes"][0][1:]), (0.4, ["white", 0.5]))
+        text = live.describe(self.job, self.ids)
+        self.assertIn("9.00-12.40, strength 0.4", text)
+        self.assertIn("white, strength 0.5", text)
+        self.bad("strength", "grey", start=9, end=12, amount=3)
+        self.bad("strength", "flash", start=9, amount=0)
+
     def test_slow_motion(self):
         self.do("tempo", start=4, end=5, amount=0.25)            # source 14-15 now takes 4 s
         self.assertEqual(self.job["speed"], [[14, 15, 0.25]])
