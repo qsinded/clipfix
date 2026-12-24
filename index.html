@@ -36,6 +36,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #snd,#mus{max-width:150px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
 #tl{position:relative;margin-left:86px;touch-action:none;user-select:none}
+.wave{position:absolute;left:0;width:100%;height:40px;padding:0;border:1px solid transparent;border-radius:4px;background:none}.wave canvas{display:block;width:100%;height:100%}.wave.sel{border-color:var(--go)}.it.tall{height:38px;line-height:14px;text-shadow:0 0 3px #000}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -96,7 +97,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
     <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
-    <button id="addbig">Add big camera</button><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
+    <button id="addvol" title="Make a part of the video’s own sound louder, quieter or silent, from the yellow line. To change all of it, click the wave.">Add volume change</button><button id="addbig">Add big camera</button><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
     <span id="picked" class="push"></span>
     <button id="split" title="Cut the selected sound or song in two at the yellow line (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
@@ -116,7 +117,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <h2>Captions</h2>
   <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>These move all captions. Drag one in the preview to move only that one, or hold Shift to move all</span></div>
   <div id="caps"></div>
-  <h2>Sounds and music</h2><div class="pick"><label>The video’s own sound <input type="range" id="voice" min="0" max="100" step="5"></label><span id="voicepct"></span></div><div id="sfxs"></div>
+  <h2>Sounds and music</h2><div class="pick"><label>The video’s own sound <input type="range" id="voice" min="0" max="200" step="5"></label><span id="voicepct"></span></div><div id="sfxs"></div>
   <h2>Campaign rules</h2><p><button id="ruopen">Read rules from a link</button></p><pre id="rules"></pre>
 </section>
 <section id="chat" aria-label="Talk to Claude">
@@ -531,17 +532,40 @@ function follow(o) {
 function pace(t) {   // in slow motion the video's own sound is quiet, like in the renderer
   const r = rateAt(t)
   if (video.playbackRate != r) video.playbackRate = r
-  video.volume = (job.voice ?? 1) * (r < 1 ? .35 : 1)
+  setLevel(levelAt(t) * (r < 1 ? .35 : 1))
+}
+const levelAt = t => job.vol?.find(([a, b]) => t >= a && t < b)?.[2] ?? job.voice ?? 1
+let vgain = null   // made at the first Play; it can go above 100%, the video's own volume cannot
+function setLevel(v) { if (vgain) vgain.gain.value = v }
+function hearVideo() { if (!vgain) { vgain = ac.createGain(); ac.createMediaElementSource(video).connect(vgain).connect(ac.destination) } }
+
+// ---- the video's own sound as a wave
+let waved = {}   // {key, from, rate, peaks}
+function loadWave() {
+  const a = job.segs[0][0], b = job.segs.at(-1)[1], key = `${clip}|${job.src}|${a}|${b}`
+  if (waved.key == key) return
+  waved = {key, peaks: []}
+  api(`/api/wave?clip=${encodeURIComponent(clip)}&from=${a}&to=${b}`).then(d => { if (waved.key == key) { waved = {key, ...d}; drawWave() } }, () => {})
+}
+function drawWave() {   // as loud as it will play: the middle half of the row is 100%
+  const cv = document.querySelector('.wave canvas'), {peaks, from, rate} = waved
+  if (!cv || !peaks.length) return
+  const W = cv.width = Math.max(cv.clientWidth, 100), H = cv.height = 40, g = cv.getContext('2d'), T = total()
+  for (let x = 0; x < W; x++) {
+    const t = toSrc((x + .5) / W * T), i = Math.floor((t - from) * rate), z = Math.floor((toSrc((x + 1.5) / W * T) - from) * rate)
+    const v = levelAt(t) * (rateAt(t) < 1 ? .35 : 1), p = Math.max(0, ...peaks.slice(i, Math.max(z, i + 1))) / 100, h = Math.max(Math.min(p * v / 2, 1) * H, 1)
+    g.fillStyle = v ? '#8fb8d8' : '#5a5f69'; g.fillRect(x, (H - h) / 2, 1, h)
+  }
 }
 function pause() { if (!clip) return; playing = false; hush(); video.pause(); Object.values(extra).forEach(v => v.pause()) }
 function toggle() {
   if (playing) { held = now(); return pause() }
-  seek(held > total() - .1 ? 0 : held); ac.resume()
+  hearVideo(); seek(held > total() - .1 ? 0 : held); ac.resume()
   video.play().then(() => playing = true, e => say('This video cannot play here: ' + e.message, true))
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: 'Captions', notes: 'Story notes', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
+const ROWS = {caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
 const rowsNow = () => Object.keys(ROWS).filter(r => r == 'notes' ? isPov() && job.notes?.length : r == 'guests' ? !isPov() && job.guests?.length : true)   // rare ones only when the clip has them
 const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
 function items() {
@@ -550,6 +574,7 @@ function items() {
     ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
     ...(isPov() ? (job.notes || []).map((n, i) => ({row: 'notes', i, a: n[0], z: n[1], name: n[2], colour: '#4b5563'})) : (job.guests || []).map((g, i) => ({row: 'guests', i, a: g.start, z: g.end, name: 'friend’s camera', colour: '#7a4a86'}))),
+    ...(job.vol || []).map((v, i) => ({row: 'vol', i, a: v[0], z: v[1], name: v[2] ? Math.round(v[2] * 100) + '%' : 'silent', colour: v[2] ? '#2f7fb866' : '#b3322c66'})),
     ...(job.speed || []).map((s, i) => ({row: 'speed', i, a: s[0], z: s[1], name: paceName(s[2]), colour: s[2] < 1 ? '#0f766e' : '#a16207'})),
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
@@ -566,17 +591,23 @@ function draw() {
   Object.assign(ruler, {tabIndex: 0, role: 'slider', ariaLabel: 'Position in the clip', ariaValueMin: 0, ariaValueMax: T.toFixed(1), ariaValueNow: now().toFixed(1), ariaValueText: fmt(now())}); ruler.dataset.key = 'ruler'
   for (let s = 0; s <= T; s += T > 40 ? 5 : 2) ruler.append(el('span', '', {left: s / T * 100 + '%'}, s + 's'))
   tl.append(ruler)
-  const tops = {}
-  rowsNow().forEach((r, i) => tops[r] = 24 + 28 * i)
-  tl.style.height = 28 * rowsNow().length + 28 + 'px'
-  for (const [r, top] of Object.entries(tops)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, ROWS[r]), el('div', 'track', {top: top + 'px', height: '26px'}))
+  const tops = {}, high = r => r == 'vol' ? 40 : 26
+  let next = 24
+  for (const r of rowsNow()) { tops[r] = next; next += high(r) + 2 }
+  tl.style.height = next + 4 + 'px'
+  for (const [r, top] of Object.entries(tops)) tl.append(el('div', 'lab', {top: top + high(r) / 2 - 9 + 'px'}, ROWS[r]), el('div', 'track', {top: top + 'px', height: high(r) + 'px'}))
+  const whole = el('button', 'wave' + (sel?.row == 'voice' ? ' sel' : ''), {top: tops.vol + 'px'})
+  whole.title = 'The video’s own sound. Click it to change how loud all of it is'; whole.dataset.key = 'wave'
+  whole.setAttribute('aria-label', `The video’s own sound, ${Math.round((job.voice ?? 1) * 100)}%`); whole.setAttribute('aria-pressed', sel?.row == 'voice')
+  whole.append(document.createElement('canvas')); whole.onclick = () => { sel = {row: 'voice', i: 0}; draw() }
+  tl.append(whole); loadWave(); drawWave()
   for (const [, b] of job.segs.slice(0, -1)) { const at = toOut(b); tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
   for (const it of items()) {
-    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
+    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (it.row == 'vol' ? ' tall' : '') + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (z) e.append(el('i', '', {}))
-    if (it.end || ['bw', 'speed', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
+    if (it.end || ['bw', 'speed', 'vol', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) } }
     e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
@@ -601,7 +632,7 @@ function draw() {
     b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.dataset.key = `x.${row}.${i}`; b.onclick = () => remove({row, i})
     return b
   }
-  $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; video.volume = job.voice ?? 1
+  $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; pace(video.currentTime)
   $('split').disabled = !['sfx', 'music'].includes(sel?.row); $('baron').checked = !job.no_bar
   for (const id of ['p0', 'p1', 'title', 'ad']) $(id).disabled = !!job.no_bar
   $('sfxs').replaceChildren(...allSounds().map(({row: kind, i, s}) => {
@@ -645,7 +676,13 @@ function draw() {
   }
 }
 function picked(el) {
-  const p = $('picked'), it = sel && items().find(x => x.row == sel.row && x.i == sel.i)
+  const p = $('picked'), loud = (now, set) => {
+    const v = el('input', '', {width: '140px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round(now * 100)}%`)
+    Object.assign(v, {type: 'range', min: 0, max: 200, step: 5, value: now * 100}); v.setAttribute('aria-label', 'Volume of the video’s own sound'); v.dataset.key = 'picked'
+    v.oninput = () => pct.textContent = ` ${v.value}%`; v.onchange = () => edit(() => set(v.value / 100)); p.append(v, pct)
+  }
+  if (sel?.row == 'voice') { p.replaceChildren('All of the video’s sound  '); $('del').disabled = true; return loud(job.voice ?? 1, setVoice) }
+  const it = sel && items().find(x => x.row == sel.row && x.i == sel.i)
   p.replaceChildren()
   if (!it) { sel = null; $('del').disabled = true; p.textContent = 'Click an item to change it'; return }
   p.append(`${it.name.slice(0, 16)}  ${fmt(toOut(it.a))}  `)
@@ -659,6 +696,7 @@ function picked(el) {
     if (b) for (const [name, by] of [['Higher', -40], ['Lower', 40]]) add(name, () => moveCap(it.i, fitCaps(b.mid + by, it.i)))
     if (c.y != null) add('Back with the others', () => edit(() => { delete c.y }))
   }
+  if (it.row == 'vol') loud(job.vol[it.i][2], v => { job.vol[it.i][2] = v })
   if (it.row == 'speed') {
     const s = el('select', '', {}), r = job.speed[it.i][2]; s.setAttribute('aria-label', 'Speed'); s.dataset.key = 'picked'
     for (const v of [...new Set([.25, .3333, .5, .75, 1.5, 2, 3, 5, r])].sort((x, y) => x - y)) s.add(new Option(paceName(v), v))
@@ -739,7 +777,7 @@ function grab(ev, it, e) {
   e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; edit(() => move(it, d / px * total(), edge)); draw() }
 }
 function remove({row, i} = sel || {}) {
-  if (!row) return
+  if (!row || row == 'voice') return
   sel = null
   edit(() => job[row].splice(i, 1))
 }
@@ -771,8 +809,10 @@ function split() {
   edit(() => { const from = s[4] || 0; job[row].splice(i, 1, [s[0], s[1], s[2] ?? 1, round(o - a), from], [round(toSrc(o)), s[1], s[2] ?? 1, round(z - o), round(from + o - a)]); sel = {row, i: i + 1} })
 }
 $('split').onclick = split
-$('voice').oninput = () => { $('voicepct').textContent = $('voice').value + '%'; video.volume = $('voice').value / 100 }
-$('voice').onchange = () => edit(() => { $('voice').value == 100 ? delete job.voice : job.voice = $('voice').value / 100 })
+$('voice').oninput = () => { $('voicepct').textContent = $('voice').value + '%'; setLevel($('voice').value / 100) }
+const setVoice = v => { v == 1 ? delete job.voice : job.voice = v }
+$('voice').onchange = () => edit(() => setVoice($('voice').value / 100))
+$('addvol').onclick = () => edit(() => { const a = round(toSrc(Math.min(now(), total() - .5))); (job.vol ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total()))), .3]); sel = {row: 'vol', i: job.vol.length - 1} })
 $('baron').onchange = () => edit(() => { $('baron').checked ? delete job.no_bar : job.no_bar = true })
 function songList(files, want) { $('mus').replaceChildren(...files.map(f => new Option(f.replace(/\.mp3$/, ''), f)), new Option('From this PC…', '')); $('mus').value = want ?? files[0] ?? '' }
 async function addSong(file) {

@@ -9,7 +9,7 @@ from font_info import FONTS
 
 app = None   # the server module, set by it: files, checks and rendering
 MOST, MINUTES, TOGETHER = 60, 30, 3   # edits and minutes for one request; how many chats can work at the same time
-ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw", "tempo": "speed"}
+ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw", "tempo": "speed", "volume": "vol"}
 logs, views, lock = {}, {}, threading.RLock()   # clip -> what was said and done (for the page and Claude's next turn), and its newest picture data
 runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that became a clip -> that clip
 
@@ -96,7 +96,7 @@ def apply(job, ids, q, heard=()):
         item = job[row].pop(i)
         ids[row].pop(i)
         a = cap_start(item) if row == "caps" else item[0]
-        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white", "speed": "speed change"}[row]
+        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white", "speed": "speed change", "vol": "volume change"}[row]
         return f"Deleted {name}", o(a)
 
     if kind == "caption":
@@ -177,10 +177,19 @@ def apply(job, ids, q, heard=()):
         put("speed", [a, b, r])
         return pace(r).capitalize(), o(a)
 
+    if kind == "volume":
+        if old:
+            q = {"start": o(old[0]), "end": o(old[1]), "amount": old[2], **q}
+        a, b = span()
+        need(isinstance(q.get("amount"), (int, float)) and 0 <= q["amount"] <= 2, "amount is between 0 (silent) and 2 (twice as loud)")
+        need(all(b <= s[0] or a >= s[1] for s in job.get("vol", []) if s is not old), "Two volume changes cannot overlap. Change or delete the other one first.")
+        put("vol", [a, b, q["amount"]])
+        return f"The video's own sound at {q['amount'] * 100:.0f}% here", o(a)
+
     if kind == "level":
-        need(isinstance(q.get("amount"), (int, float)) and 0 <= q["amount"] <= 1, "amount is between 0 (silent) and 1 (normal)")
+        need(isinstance(q.get("amount"), (int, float)) and 0 <= q["amount"] <= 2, "amount is between 0 (silent) and 2 (twice as loud); 1 is normal")
         job.pop("voice", None)
-        if q["amount"] < 1:
+        if q["amount"] != 1:
             job["voice"] = q["amount"]
         return f"The video's own sound: {q['amount'] * 100:.0f}%", None
 
@@ -211,7 +220,7 @@ def apply(job, ids, q, heard=()):
         new = [s for s in app.slice_segs(segs, 0, a) + app.slice_segs(segs, b, total) if s[1] - s[0] >= 0.05]
         gone = lambda x, y=None: a - 0.001 <= o(x) < b and (y is None or o(y) <= b + 0.001)
         keep = {"caps": lambda c: not gone(cap_start(c), c["end"]), "sfx": lambda s: not gone(s[0]), "flashes": lambda f: not gone(f[0]),
-                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1]), "speed": lambda w: not gone(w[0], w[1])}
+                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1]), "speed": lambda w: not gone(w[0], w[1]), "vol": lambda w: not gone(w[0], w[1])}
         guests = []
         for g in job.get("guests", []):
             if o(g["end"]) <= a or o(g["start"]) >= b:
@@ -309,6 +318,7 @@ def describe(job, ids):
     out += [f"{i} flash {o(f[0]):.2f}: {f[1]}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
     out += [f"{i} arrow (red circle) {o(m[0]):.2f}-{o(m[1]):.2f}, at x {m[2]}, y {m[3]}" for i, m in zip(ids["marks"], job.get("marks", []))]
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
+    out += [f"{i} volume {o(w[0]):.2f}-{o(w[1]):.2f}: the video's own sound at {w[2] * 100:.0f}%" for i, w in zip(ids["vol"], job.get("vol", []))]
     out += [f"{i} music {o(s[0]):.2f}-{min(o(s[0]) + s[3], total) if len(s) > 3 else total:.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["music"], job.get("music", []))]
     return "\n".join(out)
 
@@ -332,7 +342,8 @@ tempo: start, end, amount (speed of the video there: 0.33 = 3 times slower, 2 = 
 grey: start, end (the picture turns black and white there; captions keep their colour)
 music: start, end, name, amount (0.3 = under a voice). A song longer than its file starts over
 arrow: start, end, x, y (a red circle at that place on the 1080x1920 screen with an arrow tapping it)
-level: amount (loudness of the video's own sound, 0-1)
+level: amount (loudness of the video's own sound in the whole clip, 0-2, 1 = normal)
+volume: start, end, amount (another loudness for the video's own sound in that part only, 0-2, 0 = silent)
 trim: start, end (cuts that part out of the clip; every later time moves earlier)
 bar: lines (exactly 2, at most 30 characters each), or on (true or false: show the white bar at all; only when the user asks)
 framing: cam ([x, y, width, height] of the streamer's camera in source pixels) and/or game_x (0-1, where the picture under it is cropped from)

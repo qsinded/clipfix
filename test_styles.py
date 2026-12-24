@@ -1,5 +1,5 @@
 """Existing clips must come out exactly as before the styles moved into files. `python test_styles.py save` stores the reference."""
-import copy, glob, hashlib, json, os, re, subprocess, sys, tempfile, unittest
+import array, copy, glob, hashlib, json, os, re, subprocess, sys, tempfile, unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
@@ -125,6 +125,19 @@ class Styles(unittest.TestCase):
             made = build(self.job(look=look, speed=[[1, 2, 0.25]], caps=copy.deepcopy(caps)))
             self.assertEqual(end(made, None), ["0:00:08.00"])
             self.assertIn("0:00:13.00", made)   # the white bar stays to the new end
+
+    def test_the_videos_own_sound_can_change_for_a_part(self):
+        j = {"segs": [[0, 4], [10, 20]]}
+        self.assertEqual([pov_style.own_sound(x) for x in (j, {**j, "voice": 0.5})], ["", ",volume=0.5"])
+        with tempfile.TemporaryDirectory() as tmp:   # source 1-2 plays at 2-3 of the clip, after a slow part
+            j = {"segs": [[0, 4]], "speed": [[0, 1, 0.5]], "voice": 0.5, "vol": [[1, 2, 0], [2, 3, 2]]}
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=d=5:r=48000", "-af", "anull" + pov_style.own_sound(j), "-f", "s16le", tmp + "/a"], check=True)
+            with open(tmp + "/a", "rb") as f:
+                s = array.array("h", f.read())
+        loud = [max(s[int(t * 48000):int((t + 0.5) * 48000)]) for t in (1.2, 2.2, 3.2, 4.2)]
+        self.assertEqual(loud[1], 0)
+        for i, want in ((0, 0.5), (2, 2), (3, 0.5)):
+            self.assertAlmostEqual(loud[i] / 4096, want, delta=0.03)
 
     def test_speed_is_rendered(self):
         run = subprocess.run

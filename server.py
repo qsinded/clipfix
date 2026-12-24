@@ -1,6 +1,6 @@
 """Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
 Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
-import base64, copy, json, math, mimetypes, os, re, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+import array, base64, copy, json, math, mimetypes, os, re, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -117,7 +117,11 @@ def check(job, original):
     for m in job.get("marks", []):
         need(len(m) == 4 and all(type(n) in (int, float) for n in m) and 0 <= m[0] < m[1], "A circle must end after it starts")
         need(90 <= m[2] <= 990 and 90 <= m[3] <= 1830, "The circle must be on the screen")
-    need("voice" not in job or type(job["voice"]) in (int, float) and 0 <= job["voice"] <= 1, "The video's own sound must be between 0 and 100%")
+    need("voice" not in job or type(job["voice"]) in (int, float) and 0 <= job["voice"] <= 2, "The video's own sound must be between 0 and 200%")
+    for w in job.get("vol", []):
+        need(len(w) == 3 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1] and 0 <= w[2] <= 2, "A volume change must end after it starts and be between 0 and 200%")
+    parts = sorted(job.get("vol", []))
+    need(all(a[1] <= b[0] for a, b in zip(parts, parts[1:])), "Two volume changes cannot overlap. Move or shorten one first.")
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
     need("vid_y" not in job or type(job["vid_y"]) in (int, float) and -1920 <= job["vid_y"] <= 1920, "The video must stay on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
@@ -250,6 +254,15 @@ def view(job, path):
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
     return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "vid_y": pov_style.move_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+
+
+def wave(video, a, b):
+    """How loud the video's own sound is from a to b, 50 times a second, 0-100 of its loudest moment. Empty without sound."""
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", video, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True)
+    s = array.array("h", r.stdout[:len(r.stdout) // 2 * 2])
+    tops = [max(max(s[i:i + 160]), -min(s[i:i + 160])) for i in range(0, len(s), 160)]
+    most = max(tops, default=0) or 1
+    return {"from": a, "rate": 50, "peaks": [round(100 * t / most) for t in tops]}
 
 
 def reversed_crop(text):
@@ -462,6 +475,11 @@ class Handler(BaseHTTPRequestHandler):
         if not post and at == "/api/open":
             job = load(path, "fresh" in q)
             return self.reply(view(job, path))
+        if not post and at == "/api/wave":
+            a, b = float(q["from"]), float(q["to"])
+            if not 0 <= a < b <= a + 7200:
+                raise ValueError("That part is too long to draw")
+            return self.reply(wave(os.path.join(os.path.dirname(path), read(path)["src"]), a, b))
         if not post and at == "/media":
             video = os.path.join(os.path.dirname(path), q.get("file", ""))
             return self.file(video) if q.get("file") in files(read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)

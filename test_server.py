@@ -66,8 +66,12 @@ class Rules(unittest.TestCase):
         server.check(job(marks=[[0, 5, 975, 900]], voice=0.15), job())
         for m in ([5, 5, 975, 900], [0, 5, 20, 900], [0, 5, 975, 1900], [0, 5, 975], [0, 5, "975", 900]):
             self.bad(marks=[m])
-        for v in (-1, 1.5, "1", None):
+        server.check(job(voice=2, vol=[[14, 15, 2], [12, 14, 0]]), job())
+        for v in (-1, 2.5, "1", None):
             self.bad(voice=v)
+        for w in ([12, 12, 1], [12, 14], [12, 14, -1], [12, 14, 2.1], [12, 14, "1"]):
+            self.bad(vol=[w])
+        self.bad(vol=[[12, 14, 0.5], [13, 15, 1]])
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server.pov_style, "MUSIC", tmp + "/"):
             self.bad(music=[[12, "../boom.mp3", 1, 2, 0]])
             open(tmp + "/song.mp3", "w").close()
@@ -117,6 +121,16 @@ class Rules(unittest.TestCase):
 
 
 class Frames(unittest.TestCase):
+    def test_the_wave_follows_the_loudness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, sound in (("a", ["-f", "lavfi", "-i", "sine=d=3", "-af", "volume='if(lt(t,1),0,1)':eval=frame"]), ("b", ["-f", "lavfi", "-i", "color=d=1:s=16x16"])):
+                server.subprocess.run(["ffmpeg", "-v", "error", *sound, f"{tmp}/{name}.mkv"], check=True)
+            w = server.wave(tmp + "/a.mkv", 0.5, 2.5)
+            self.assertEqual((w["from"], w["rate"], len(w["peaks"])), (0.5, 50, 100))
+            self.assertLess(max(w["peaks"][:22]), 5)
+            self.assertGreater(min(w["peaks"][30:]), 90)
+            self.assertEqual(server.wave(tmp + "/b.mkv", 0, 1)["peaks"], [])   # a video without sound
+
     def test_slice_crosses_a_cut(self):
         self.assertEqual(server.slice_segs([[10, 20], [30, 40]], 9.5, 10.5), [[19.5, 20], [30, 30.5]])
 

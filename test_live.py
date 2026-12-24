@@ -54,6 +54,17 @@ class Edits(unittest.TestCase):
         self.do("trim", start=3, end=5)
         self.assertEqual((self.job["speed"], self.job["segs"]), ([], [[10, 13], [15.5, 20], [30, 40]]))
 
+    def test_volume_of_a_part(self):
+        self.do("level", amount=1.5)
+        self.do("volume", start=4, end=6, amount=0)
+        self.do("volume", id=self.ids["vol"][0], end=5)
+        self.assertEqual((self.job["voice"], self.job["vol"]), (1.5, [[14, 15, 0]]))
+        self.assertIn("volume 4.00-5.00: the video's own sound at 0%", live.describe(self.job, self.ids))
+        self.bad("overlap", "volume", start=4.5, end=6, amount=1)
+        self.bad("between 0", "volume", start=1, end=2, amount=3)
+        self.do("trim", start=3, end=6)
+        self.assertEqual(self.job["vol"], [])
+
     def test_ids_survive_other_edits(self):
         self.do("caption", start=0, end=0.8, lines=[{"text": "wait"}])
         self.assertEqual((live.cap_text(self.job["caps"][0]), self.ids["caps"][1]), ("wait", "c1"))
@@ -121,7 +132,7 @@ class Edits(unittest.TestCase):
         self.do("bar", on=True)
         self.assertFalse({"voice", "no_bar"} & set(self.job))
         self.bad("goes between", "arrow", start=1, end=2, x=5)
-        self.bad("between 0", "level", amount=2)
+        self.bad("between 0", "level", amount=2.5)
 
     def test_limits(self):
         self.bad("between 0 and 20", "sound", start=25, name="pop")

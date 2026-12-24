@@ -17,7 +17,8 @@ Black and white: "bw": [[start, end]] takes the colour out of the picture there;
 Slow motion and fast parts: "speed": [[start, end, 0.33]] plays that part at that speed (0.33 = 3 times slower, 2 = twice as fast). Everything after it
 moves along, because all other times are seconds of the source too. In slow motion the video's own sound sinks away.
 Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
-"voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper).
+"voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper, 2 = twice as loud).
+"vol": [[start, end, 0.5]] another loudness for the video's own sound in that part, instead of "voice" (0 = silent).
 "vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
@@ -287,7 +288,14 @@ def grey(job):
 
 
 def own_sound(job):
-    return f",volume={job['voice']}" if "voice" in job else ""
+    """Filter for the loudness of the video's own sound: "voice", and "vol" where it is different."""
+    level = job.get("voice", 1)
+    if not job.get("vol"):
+        return f",volume={level}" if "voice" in job else ""
+    segs = play(job)
+    for a, b, v in job["vol"]:
+        level = f"if(gte(t,{out_time(segs, a):.3f})*lt(t,{out_time(segs, b):.3f}),{v},{level})"
+    return f",asetnsamples=480,volume='{level}':eval=frame"   # small steps, so it changes within 10 ms
 
 
 def sounds(job, first):
