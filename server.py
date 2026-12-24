@@ -485,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.file(video) if q.get("file") in files(read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)
         if at == "/api/live":
             if post:
-                live.start(q["clip"], path, q.get("text"), self.server.server_address[1])
+                live.start(q["clip"], path, q.get("text"), self.server.server_address[1], q.get("redo") is True)
             return self.reply(live.status(q["clip"], int(q.get("since", 0))))
         if post and at in ("/api/save", "/api/render") and q["clip"] in live.runs:
             raise ValueError("Claude is editing this clip. Press Stop first.")

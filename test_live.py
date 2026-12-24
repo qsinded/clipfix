@@ -54,6 +54,31 @@ class Edits(unittest.TestCase):
         self.do("trim", start=3, end=5)
         self.assertEqual((self.job["speed"], self.job["segs"]), ([], [[10, 13], [15.5, 20], [30, 40]]))
 
+    def test_the_old_edit_is_cleared_for_another_template(self):
+        old = {**self.job, "zooms": [[11, 12, 1.2]], "speed": [[14, 15, 0.5]], "bw": [[15, 20]], "vol": [[11, 12, 0]], "voice": 0.15, "font": "Anton", "cap_y": 700, "music": [[12, "s.mp3"]],
+               "caps": [{"lines": [["red", "OH NO", [11, 11.5]]], "end": 13, "y": 900, "hot": True}]}
+        before = json.dumps(old)
+        new = live.clean({**old, "look": "iboclips"}, [])
+        self.assertEqual(json.dumps(old), before)
+        self.assertEqual({k: new[k] for k in new if k not in self.job}, {})   # nothing of the old effects
+        self.assertEqual((new["sfx"], new["segs"], new["pov"], new["guests"]), ([], old["segs"], old["pov"], old["guests"]))
+        self.assertEqual(new["caps"], [{"lines": [["w", "OH NO", [11, 11.5]]], "end": 13}])
+        self.assertNotIn("big", new)
+        self.assertEqual(live.clean({**old, "look": "seam"}, [])["cam_h"], [620, 800])   # the user's sizes, where the template has none
+        server.check(new, job())
+
+    def test_clearing_follows_the_new_templates_layout(self):
+        keys = {k: ["Arial", 66, "101010", 0] for k in server.pov_style.KEYS}
+        plain = {k: v for k, v in self.job.items() if k not in ("cam", "guests", "big")}
+        with mock.patch.dict(server.STYLES, turn={"label": "T", "keys": keys, "picture": 1350, "turn": 3, "captions": ["gold", 30], "cap_y": 1240}, show={"label": "S", "keys": keys, "picture": 1080}):
+            new = live.clean({**plain, "look": "turn"}, [])
+            self.assertEqual((new["bar"], new["keep"], new["cap_y"], new["caps"][0]["lines"]), (240, 1680, 1240, [["gold", "OH NO", [11, 11]]]))
+            hook = live.clean({**plain, "look": "show"}, [])
+            self.assertEqual((hook["no_bar"], len(hook["caps"]), hook["caps"][0]["end"]), (True, 1, 40))
+            back = live.clean({**hook, "look": "pov"}, plain["caps"])   # its hook was not a spoken caption: the first ones come back, and the bar
+            self.assertEqual(("no_bar" in back, back["caps"][0]["lines"][0][1]), (False, "OH NO"))
+            self.assertTrue(live.clean({**plain, "look": "pov", "no_bar": True}, [])["no_bar"])   # the user's own choice stays
+
     def test_volume_of_a_part(self):
         self.do("level", amount=1.5)
         self.do("volume", start=4, end=6, amount=0)
@@ -251,12 +276,12 @@ class Run(unittest.TestCase):
         data = r.read()
         return r.status, json.loads(data) if data else None
 
-    def go(self, speed):
+    def go(self, speed, body=None):
         def launch(me, port):
             return subprocess.Popen([sys.executable, "-c", FAKE, str(port), me["token"], speed], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         p = mock.patch.object(live, "launch", launch)
         p.start(); self.addCleanup(p.stop)
-        self.assertEqual(self.ask("POST", "/api/live", {"clip": self.CLIP, "text": "add a pop"})[0], 200)
+        self.assertEqual(self.ask("POST", "/api/live", {"clip": self.CLIP, **(body or {"text": "add a pop"})})[0], 200)
 
     def until(self, ok):
         for _ in range(100):
@@ -274,6 +299,14 @@ class Run(unittest.TestCase):
         self.assertEqual([x[1] for x in s["view"]["job"]["sfx"]], ["boom", "pop"])
         self.assertEqual([x[1] for x in server.load(self.path)["sfx"]], ["boom", "pop"])
         self.assertEqual(len(server.read(self.path)["sfx"]), 1)   # the original is untouched
+
+    def test_redo_clears_first_and_can_be_undone(self):
+        self.go("fast", {"redo": True})
+        s = self.until(lambda s: not s["running"])
+        self.assertEqual([e["kind"] for e in s["events"]], ["ask", "edit", "edit", "say", "end"])
+        self.assertEqual([x[1] for x in s["events"][0]["job"]["sfx"]], ["boom"])   # what "Undo all of it" goes back to
+        self.assertEqual(([x[1] for x in s["view"]["job"]["sfx"]], s["events"][-1]["edits"]), (["pop"], 2))
+        self.assertEqual(self.ask("POST", "/api/live", {"clip": "chat:abcdefgh1", "redo": True})[0], 400)
 
     def test_stop_ends_it_and_late_edits_are_refused(self):
         self.go("slow")

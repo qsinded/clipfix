@@ -708,7 +708,51 @@ def launch(me, port):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=tempfile.gettempdir())
 
 
-def start(clip, path, text, port):
+EFFECTS = ("sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y")
+
+
+def clean(job, first):
+    """The clip without the effects of its old template, laid out for the one it has now. Cuts, words, white bar text and framing stay.
+    first: the captions the clip was made with, for when the old template had none."""
+    job, tpl = copy.deepcopy(job), app.STYLES[job["look"]]
+    for k in EFFECTS:
+        job.pop(k, None)
+    job["sfx"] = []
+    if len(job["caps"]) == 1 and [l[1] for l in job["caps"][0]["lines"]] == [l for l in job["pov"] if l]:   # a sentence on the picture instead of a bar
+        job["caps"] = copy.deepcopy(first)
+        job.pop("no_bar", None)
+    colour, phrase = tpl.get("captions", ["w"])[0], "captions" in tpl
+    for c in job["caps"]:
+        begin = cap_start(c)
+        c["lines"] = [[colour, text, [begin] * len(times) if phrase else times] for _, text, times in c["lines"]]
+        for k in ("y", "hot", "shout"):
+            c.pop(k, None)
+    if "keys" not in tpl:
+        job.pop("cam_h", None)
+        if "cam_h" not in tpl:
+            job["cam_h"] = [620, 800]   # the user's sizes, as in moments.to_job
+    if tpl.get("picture") and not job.get("cam"):
+        if tpl.get("turn"):
+            job.update(bar=240, keep=1680, cap_y=tpl["cap_y"])
+        else:
+            moments.hook_on_picture(job)
+    return job
+
+
+def redo_text(look):
+    tpl = app.STYLES[look]
+    return (f"Redo the whole edit of this clip in the template {tpl['label']}. The effects of the old template were just removed; the cuts, the caption words and the white bar text are still the old ones. "
+            "Do everything the template's rules ask for that you can do here, as if the clip was new: effects, sounds, music, cuts, and the wording, colours and capitals of captions and bar. Do not bring the old edit back. "
+            + (f"Its turn: tempo {1 / tpl['turn']:.2f} on the key action, then grey from there to the end. " if tpl.get("turn") else "")
+            + (f"Its music: {tpl['music']} at {tpl['music_level']}. " if tpl.get("music") in app.music() else "")
+            + "If this footage cannot give what the template needs, say so in one plain sentence at the end.")
+
+
+def start(clip, path, text, port, redo=False):
+    if redo:
+        if not path:
+            raise ValueError("There is no clip in this chat yet")
+        text = f"Redo the edit in the template {app.STYLES[app.load(path)['look']]['label']}"
     text = (text or "").strip()[:2000] or (path and "Edit this clip in its template's style.")
     if not text:
         raise ValueError("Write what you want to make first")
@@ -718,11 +762,21 @@ def start(clip, path, text, port):
         if len(runs) >= TOGETHER:
             raise ValueError(f"Claude is working in {TOGETHER} chats already. Wait for one to finish, or stop one.")
         job = app.load(path) if path else None
+        if redo:   # before the run is counted: if this fails, the chat stays free
+            new = app.fit_pov(clean(job, app.load(path, True)["caps"]))
+            app.check(new, app.read(path))
+            view = app.view(new, path)
         before = list(logs.get(clip, []))
         me = {"clip": clip, "path": path, "token": secrets.token_urlsafe(24), "job": job, "ids": label(job or {}), "heard": heard_in(path) if path else [], "edits": 0, "on": True, "opened": {},
               "step": "Starting", "started": time.time(), "rules_warnings": app.warnings(job, app.rules_of(path)) if path else [], "proc": None}
         runs[clip] = me
         note(clip, kind="ask", text=text, job=job)
+        if redo:
+            text = redo_text(job["look"])
+            views[clip] = view
+            app.write(path[:-5] + ".fix.json", new)
+            me.update(job=new, ids=label(new), edits=1)
+            note(clip, kind="edit", what="Cleared the old edit", why="The old effects are gone; now the new edit", at=None, job=new)
 
     def work():
         error, last = None, ""

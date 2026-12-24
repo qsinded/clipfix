@@ -335,7 +335,7 @@ def phrases(words):
 
 def hook_on_picture(job):
     """For templates with "picture": no white bar and no captions, its two lines stay on the middle of the picture for the whole clip."""
-    a, b = job["segs"][0]
+    a, b = job["segs"][0][0], job["segs"][-1][1]
     lines = [["w", l, [a] * len(l.split())] for l in job["pov"] if l]
     job.update(no_bar=True, cap_y=960, caps=[{"end": b, "lines": lines}])
     for k in ("words", "bar", "keep"):

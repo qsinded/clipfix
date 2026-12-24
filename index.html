@@ -111,7 +111,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div class="bar"><label>Line 1<input id="p0"></label><label>Line 2<input id="p1"></label><label>Creator<input id="title"></label>
   <label class="tick"><input type="checkbox" id="ad"> Show #ad (only if the campaign asks)</label></div>
   <h2>Look</h2>
-  <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><details><summary>What this template does</summary><div id="tpl"></div></details>
+  <div class="pick"><label>Template <select id="look"></select></label><label>Font <select id="font"></select></label><button id="redoedit" title="Claude edits this clip again in the template you picked. The old effects go, and cuts, captions and the white bar can change too. You can undo all of it.">Redo the edit</button><button id="newtpl" title="Copy the editing style of a video you like">New template</button></div><details><summary>What this template does</summary><div id="tpl"></div></details>
   <div id="vidrow"><h2>Video</h2>
   <div class="pick" id="vidplace" role="group" aria-label="Where the video is"><button data-by="-40">Higher</button><button data-by="40">Lower</button><button data-by="">Original place</button><span>or drag it up and down in the preview</span></div></div>
   <h2>Captions</h2>
@@ -616,6 +616,7 @@ function draw() {
   tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
 
   $('p0').value = job.pov[0]; $('p1').value = job.pov[1]; $('title').value = job.title; $('ad').checked = !!job.ad
+  for (const o of $('look').options) { const s = setup.styles[o.value]; o.disabled = !s.keys && !job.cam; o.textContent = s.label + (o.disabled ? ' (needs a facecam)' : '') }
   $('look').value = job.look || 'pov'; $('font').value = job.font || ''
   const tpl = setup.styles[$('look').value], link = el('a', '', {}, 'Watch the video it copies')
   if (/^https?:/.test(tpl.source)) Object.assign(link, {href: tpl.source, target: '_blank', rel: 'noreferrer'})
@@ -797,7 +798,16 @@ $('redo').onclick = () => step(future, past)
 $('fresh').onclick = () => open(clip, true).catch(e => say(e.message, true))
 $('del').onclick = () => remove()
 $('clip').onchange = () => { document.activeElement.blur(); open($('clip').value).catch(e => { say(e.message, true); $('clip').value = clip }) }
-$('look').onchange = () => edit(() => { job.look = $('look').value })
+$('look').onchange = async () => {
+  const want = $('look').value
+  await edit(() => { job.look = want })
+  if (job.look == want && $('msg').textContent.startsWith('Saved')) say('Template changed. Press “Redo the edit” to make the clip again in this style.')
+}
+$('redoedit').onclick = async () => {
+  if (busy()) return
+  pause(); $('redoedit').disabled = true
+  try { await api('/api/live', {clip, redo: true, since: heard}); listen() } catch (e) { say(e.message, true); $('redoedit').disabled = false }
+}
 for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v], ['title', v => job.title = v]]) $(id).onchange = () => edit(() => set($(id).value.trim()))
 $('ad').onchange = () => edit(() => { $('ad').checked ? job.ad = true : delete job.ad })
 $('addsfx').onclick = () => edit(() => { (job.sfx ||= []).push([round(toSrc(now())), $('snd').value]); sel = {row: 'sfx', i: job.sfx.length - 1} })
@@ -1030,7 +1040,7 @@ async function listen(old = false) {
     for (const e of r.events) hear(e, old)
     if (r.view && !old) show(r.view)
     if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
-    $('send').hidden = live; $('stop').hidden = !live; $('say').disabled = live
+    $('send').hidden = $('redoedit').disabled = live; $('stop').hidden = !live; $('say').disabled = live
     if (live) say(r.step + '…', false, Math.round(Date.now() / 1000 - r.started) + 's')
     else { $('send').disabled = false; break }
     await new Promise(ok => setTimeout(ok, 400))
