@@ -6,7 +6,7 @@ from unittest import mock
 SKILL = os.path.expanduser("~/.claude/skills/clip")
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SKILL)
-import pov_style, stream_style
+import pov_style, server, stream_style
 
 
 def outputs():
@@ -138,6 +138,16 @@ class Styles(unittest.TestCase):
         self.assertEqual(loud[1], 0)
         for i, want in ((0, 0.5), (2, 2), (3, 0.5)):
             self.assertAlmostEqual(loud[i] / 4096, want, delta=0.03)
+
+    def test_a_hole_in_the_sound_does_not_move_what_comes_after(self):   # screen recorders drop some sound when the PC is busy
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='if(gte(t,3),sin(2000*t),0)':d=5:s=48000", "-af", "aselect='not(between(t,1,1.5))'", tmp + "/a.mp4"], check=True)
+            subprocess.run(["ffmpeg", "-v", "error", "-i", tmp + "/a.mp4", "-filter_complex", pov_style.own_audio({"segs": [[0, 5]]}, 0, 0, 5), "-map", "[a0]", "-ac", "1", "-f", "s16le", tmp + "/a"], check=True)
+            with open(tmp + "/a", "rb") as f:
+                s = array.array("h", f.read())
+            self.assertAlmostEqual(next(i for i, x in enumerate(s) if abs(x) > 3000) / 48000, 3, delta=0.05)
+            peaks = server.wave(tmp + "/a.mp4", 0.5, 4.5)["peaks"]
+            self.assertAlmostEqual(next(i for i, x in enumerate(peaks) if x > 50) / 50, 2.5, delta=0.05)
 
     def test_speed_is_rendered(self):
         run = subprocess.run

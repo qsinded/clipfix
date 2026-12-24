@@ -107,7 +107,7 @@ def listen(audio, windows, folder, fast=False):
     fast = four times quicker but it misses words: enough to find moments, not for captions."""
     parts, at, out = "", 0, []
     for i, (a, b) in enumerate(windows):
-        parts += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS[p{i}];"
+        parts += f"[0:a:0]aresample=async=1:first_pts=0,atrim={a}:{b},asetpts=PTS-STARTPTS[p{i}];"
     wav = os.path.join(folder, "parts.wav")
     tool("ffmpeg", "-v", "error", "-y", "-i", audio, "-filter_complex", parts + "".join(f"[p{i}]" for i in range(len(windows))) + f"concat=n={len(windows)}:v=0:a=1[a]",
          "-map", "[a]", "-ar", "16000", "-ac", "1", wav, why="The sound could not be read")
@@ -376,7 +376,7 @@ def draft(s, m, look, plain=None):
             width = round(height * 16 / 9 / 2) * 2
             size, shape = (width, height), f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:-1:-1"
         clip = os.path.join(tmp, name + ".mp4")
-        tool("ffmpeg", "-v", "error", "-y", *(x for v in sources for x in (*seek, "-i", v)), "-map", "0:v:0", "-map", f"{len(sources) - 1}:a:0", "-vf", shape + ",setsar=1,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "60",
+        tool("ffmpeg", "-v", "error", "-y", *(x for v in sources for x in (*seek, "-i", v)), "-map", "0:v:0", "-map", f"{len(sources) - 1}:a:0", "-vf", shape + ",setsar=1,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "30",
              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", clip, why="The moment could not be prepared")
         try:
             length = float(tool("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip, why="The moment could not be read").stdout)

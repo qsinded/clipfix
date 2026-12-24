@@ -132,8 +132,12 @@ class Frames(unittest.TestCase):
             self.assertEqual(server.wave(tmp + "/b.mkv", 0, 1)["peaks"], [])   # a video without sound
 
     def test_the_film_strip_has_a_picture_for_every_moment(self):
+        for full in ("250", "3"):   # few full pictures in the video, or enough to use only those
+            self.pictures(full)
+
+    def pictures(self, full):
         with tempfile.TemporaryDirectory() as tmp:
-            server.subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:d=2:r=30[a];color=blue:s=160x90:d=2:r=30[b];[a][b]concat", f"{tmp}/a.mp4"], check=True)
+            server.subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:d=2:r=30[a];color=blue:s=160x90:d=2:r=30[b];[a][b]concat", "-g", full, f"{tmp}/a.mp4"], check=True)
             jpg = server.strip(tmp + "/a.mp4", 1, 4, 24)   # 8 a second: one second red, then two seconds blue
             raw = server.subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], input=jpg, capture_output=True, check=True).stdout
             wide, high = 20 * 86, 2 * 48

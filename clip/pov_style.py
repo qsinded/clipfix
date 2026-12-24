@@ -123,6 +123,9 @@ def paced(job, a, b, fps):
             f"trim={run_up:.4f}:{run_up + long:.4f},setpts=PTS-STARTPTS")
 
 
+WHOLE = "aresample=async=1:first_pts=0,"   # recorders drop some sound when the PC is busy: silence there, or everything after it comes too early
+
+
 def own_audio(job, i, a, b, card=False):
     """Filters for the video's own sound of part a-b, as [a<i>], with short fades at its cuts."""
     f, parts = "", [[a, b, 1]] if card else play({"segs": [[a, b]], "speed": job.get("speed", [])})
@@ -135,7 +138,7 @@ def own_audio(job, i, a, b, card=False):
             tempo, left = tempo + f",atempo={step}", left / step
         if r != 1:
             tempo += f",atempo={left:.4f}" + (f",lowpass=f=900,volume=0.35,afade=t=out:st={last * 0.4:.3f}:d={last * 0.5:.3f}" if r < 1 else "") + f",apad,atrim=0:{last:.4f}"
-        f += f"[0:a:0]atrim={s}:{e},asetpts=PTS-STARTPTS{tempo}" + (f"[a{i}p{k}];" if many else f",{fades}")
+        f += f"[0:a:0]{WHOLE}atrim={s}:{e},asetpts=PTS-STARTPTS{tempo}" + (f"[a{i}p{k}];" if many else f",{fades}")
     return f + ("".join(f"[a{i}p{k}]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1,{fades}" if many else "")
 
 

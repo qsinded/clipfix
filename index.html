@@ -38,6 +38,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #tl{position:relative;margin-left:86px;touch-action:none;user-select:none}
 .wave{position:absolute;left:0;width:100%;height:40px;padding:0;border:1px solid transparent;border-radius:4px;background:none}.wave canvas{display:block;width:100%;height:100%}.wave.sel{border-color:var(--go)}.film{position:absolute;left:0;width:100%;height:40px;border-radius:4px}.it.tall{height:38px;line-height:14px;text-shadow:0 0 3px #000}
 #menu{position:fixed;margin:0;inset:auto;padding:4px;background:#23262d;color:inherit;border:1px solid #444a55;border-radius:6px;box-shadow:0 6px 24px #000a}#menu button{display:block;width:100%;text-align:left;background:none;border-color:transparent;margin:0}#menu button:enabled:is(:hover,:focus){background:#3a404b}#menu hr{border:0;border-top:1px solid #444a55;margin:4px 0}
+.lvl{position:absolute;left:0;right:0;height:1px;margin-top:-1px;background:#ffd23f;pointer-events:none}.pct{position:absolute;z-index:5;padding:2px 6px;border-radius:4px;background:#000;color:#ffd23f;font-size:14px;pointer-events:none}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -98,7 +99,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
     <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
-    <button id="addvol" title="Make a part of the video’s own sound louder, quieter or silent, from the yellow line. To change all of it, click the wave.">Add volume change</button><button id="addbig">Add big camera</button><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
+    <button id="addvol" title="Make a part of the video’s own sound louder, quieter or silent, from the yellow line. To change all of it, drag the wave up or down.">Add volume change</button><button id="addbig">Add big camera</button><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
     <span id="picked" class="push"></span>
     <button id="split" title="Cut the video in two at the yellow line, or the selected sound or song (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
@@ -175,6 +176,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends. On a piece of video: change where it starts.</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom, speed or color</dd>
+    <dt>Drag a sound or the sound wave up or down</dt><dd>Make it louder or quieter</dd>
     <dt>Right click on the timeline</dt><dd>Split, cut off, delete or add something at that moment</dd>
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
     <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound or song</dd>
@@ -565,6 +567,7 @@ function drawWave() {   // as loud as it will play: the middle half of the row i
     const t = toSrc((x + .5) / W * T), i = Math.floor((t - from) * rate), z = Math.floor((toSrc((x + 1.5) / W * T) - from) * rate)
     const v = levelAt(t) * (rateAt(t) < 1 ? .35 : 1), p = Math.max(0, ...peaks.slice(i, Math.max(z, i + 1))) / 100, h = Math.max(Math.min(p * v / 2, 1) * H, 1)
     g.fillStyle = v ? '#8fb8d8' : '#5a5f69'; g.fillRect(x, (H - h) / 2, 1, h)
+    g.fillStyle = '#ffd23f'; g.fillRect(x, loudAt(levelAt(t)) * (H - 2), 1, 2)   // the volume line: drag up or down
   }
 }
 
@@ -664,7 +667,7 @@ function draw() {
   tl.style.height = next + 4 + 'px'
   for (const [r, top] of Object.entries(tops)) tl.append(el('div', 'lab', {top: top + high(r) / 2 - 9 + 'px'}, ROWS[r]), el('div', 'track', {top: top + 'px', height: high(r) + 'px'}))
   const whole = el('button', 'wave' + (sel?.row == 'voice' ? ' sel' : ''), {top: tops.vol + 'px'})
-  whole.title = 'The video’s own sound. Click it to change how loud all of it is'; whole.dataset.key = 'wave'
+  whole.title = 'The video’s own sound. Drag it up or down to change how loud all of it is'; whole.dataset.key = 'wave'
   whole.setAttribute('aria-label', `The video’s own sound, ${Math.round((job.voice ?? 1) * 100)}%`); whole.setAttribute('aria-pressed', sel?.row == 'voice')
   whole.append(document.createElement('canvas')); whole.onclick = () => { sel = {row: 'voice', i: 0}; draw() }
   tl.append(whole, el('canvas', 'film', {top: tops.segs + 'px'})); loadWave(); drawWave(); loadFilm(); drawFilm()
@@ -673,6 +676,7 @@ function draw() {
     const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (it.row == 'vol' || it.row == 'segs' ? ' tall' : '') + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
+    if (it.row == 'sfx' || it.row == 'music') { e.append(el('b', 'lvl', {top: loudAt(job[it.row][it.i][2] ?? 1) * 100 + '%'})); e.title += '. Drag up or down for the volume' }
     if (z) e.append(el('i', '', {}))
     if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
@@ -839,15 +843,44 @@ function move(it, d, edge) {   // d in seconds of the finished clip
   c.lines.forEach(l => l[2] = l[2].map(t => round(t + by))); c.end = round(c.end + by)
   job.caps.sort((x, y) => start(x) - start(y)); sel = {row: 'caps', i: job.caps.indexOf(c)}
 }
+// ---- volume by dragging up and down: the line sits in the middle at 100%, at the top at 200%
+const loudAt = v => 1 - Math.min(v, 2) / 2
+function turn(was, dy, m, show) {   // the volume for a pull of dy pixels, shown next to the pointer
+  const v = Math.round(Math.min(Math.max(was - dy / 50, 0), 2) * 20) / 20, r = $('tl').getBoundingClientRect()
+  let tip = document.querySelector('.pct')
+  if (!tip) { tip = document.createElement('div'); tip.className = 'pct'; $('tl').append(tip) }
+  tip.textContent = Math.round(v * 100) + '%'; tip.style.left = Math.min(m.clientX - r.left + 14, r.width - 50) + 'px'; tip.style.top = m.clientY - r.top - 26 + 'px'
+  show(v); drawWave(); setLevel(levelAt(toSrc(now())) * (rateAt(toSrc(now())) < 1 ? .35 : 1))
+  return v
+}
+const upDown = (dx, dy) => Math.max(Math.abs(dx), Math.abs(dy)) < 4 ? '' : Math.abs(dy) > Math.abs(dx) ? 'vol' : 'side'   // the first pixels decide
 function grab(ev, it, e) {
   if (ev.button) return
   const edge = ev.target.tagName == 'I' && (ev.target.className || 'end'), x0 = ev.clientX, px = $('tl').clientWidth, left = e.offsetLeft, width = e.offsetWidth
   let d = 0
+  if (!edge && ['vol', 'sfx', 'music'].includes(it.row)) return grabSound(ev, it, e, px)
   if (it.row == 'segs') { if (!edge) return; pause() }   // a piece keeps its place, only its ends move
   e.setPointerCapture(ev.pointerId)
   e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px'; if (it.row == 'segs') jump(cutAt(it.i, d / px * total(), edge)) }
   e.onpointercancel = () => { e.onpointermove = null; draw(); if (it.row == 'segs') seek(held) }
   e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; if (it.row == 'segs') { if (!busy()) pull(it.i, d / px * total(), edge) } else edit(() => move(it, d / px * total(), edge)); draw() }
+}
+function grabSound(ev, it, e, px) {   // sideways moves it, up and down changes how loud it is
+  const s = job[it.row][it.i], had = [...s], was = s[2] ?? 1, left = e.offsetLeft, back = () => s.splice(0, s.length, ...had)
+  let how = '', d = 0, v = was
+  e.setPointerCapture(ev.pointerId)
+  e.onpointermove = m => {
+    d = m.clientX - ev.clientX; how ||= upDown(d, m.clientY - ev.clientY)
+    if (how == 'side') e.style.left = left + d + 'px'
+    if (how == 'vol') v = turn(was, m.clientY - ev.clientY, m, v => { s[2] = v; e.querySelector('.lvl')?.style.setProperty('top', loudAt(v) * 100 + '%') })
+  }
+  e.onpointercancel = () => { e.onpointermove = null; back(); draw() }
+  e.onpointerup = () => {
+    e.onpointermove = null; if (!how) return
+    back(); sel = {row: it.row, i: it.i}
+    how == 'side' ? edit(() => move(it, d / px * total())) : v != was && edit(() => { job[it.row][it.i][2] = v })
+    draw()
+  }
 }
 function remove({row, i} = sel || {}) {
   if (!row || row == 'voice') return
@@ -899,8 +932,24 @@ $('tl').addEventListener('pointerdown', e => {
   if (e.button) return
   if (e.target.closest('.it')) return
   const go = m => { pause(); const r = $('tl').getBoundingClientRect(); seek((m.clientX - r.left) / r.width * total()) }
-  go(e); const stop = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', stop) }
-  addEventListener('pointermove', go); addEventListener('pointerup', stop)
+  const wave = e.target.closest('.wave'), had = job.voice, was = had ?? 1
+  let how = wave ? '' : 'side', v = was
+  if (how) go(e)
+  const pull = m => {
+    how ||= upDown(m.clientX - e.clientX, m.clientY - e.clientY)
+    if (how == 'side') go(m)
+    if (how == 'vol' && !live) v = turn(was, m.clientY - e.clientY, m, setVoice)
+  }
+  const stop = m => {
+    removeEventListener('pointermove', pull); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop)
+    if (!how && m.type == 'pointerup') return go(m)
+    if (how != 'vol') return
+    had == null ? delete job.voice : job.voice = had
+    sel = {row: 'voice', i: 0}
+    if (m.type == 'pointerup' && v != was) edit(() => setVoice(v))
+    draw()
+  }
+  addEventListener('pointermove', pull); addEventListener('pointerup', stop); addEventListener('pointercancel', stop)
 })
 $('play').onclick = toggle
 $('newchat').onclick = $('firstchat').onclick = () => openChat('chat:' + crypto.randomUUID())

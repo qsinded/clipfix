@@ -258,7 +258,7 @@ def view(job, path):
 
 def wave(video, a, b):
     """How loud the video's own sound is from a to b, 50 times a second, 0-100 of its loudest moment. Empty without sound."""
-    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", video, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", video, "-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True)
     s = array.array("h", r.stdout[:len(r.stdout) // 2 * 2])
     tops = [max(max(s[i:i + 160]), -min(s[i:i + 160])) for i in range(0, len(s), 160)]
     most = max(tops, default=0) or 1
@@ -267,7 +267,8 @@ def wave(video, a, b):
 
 def strip(video, a, b, n):
     """n small pictures from a to b as one JPEG, 20 in a row, each 86x48."""
-    quick = ["-skip_frame", "nokey"] if b - a > 300 else []   # shortcut: in a long video each picture is the nearest full one, up to some seconds off
+    flags = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", f"{a:.3f}%+4", "-show_entries", "packet=flags", "-of", "csv=p=0", video], capture_output=True, text=True).stdout
+    quick = ["-discard", "nokey", "-skip_frame", "nokey"] if b - a > 300 or flags.count("K") >= 7 else []   # full pictures twice a second are enough. shortcut: in another long video each one can be some seconds off
     return subprocess.run(["ffmpeg", "-v", "error", *quick, "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", video, "-an", "-vf",
                            f"fps={n / (b - a):.6f}:round=down,scale=86:48:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=86:48,tile=20x{math.ceil(n / 20)}",
                            "-frames:v", "1", "-q:v", "5", "-c:v", "mjpeg", "-f", "image2pipe", "-"], capture_output=True, check=True).stdout
