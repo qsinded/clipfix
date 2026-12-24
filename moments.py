@@ -59,6 +59,11 @@ bar: the white bar's 2 lines, capitals, at most 26 characters each: a plain true
 face_fills_camera: true when the face takes up most of the camera picture.
 captions: every spoken phrase between start and end, in order, 1 to 5 words each, exactly the words above. Fix only obvious mishearings and add punctuation. Leave out laughter, screams and other sounds that are not words, and show a phrase that is repeated many times in a row at most twice."""
 
+WITH_TURN = {**DRAFT, "required": [*DRAFT["required"], "turn"], "properties": {**DRAFT["properties"], "turn": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}}
+TURN = """
+turn: [start, end] in seconds, the 0.5 to 1.2 seconds just before the one moment that changes everything (a jump, a lid coming off, a button pressed). They play in slow motion, and at the end of them the picture turns black and white. Nobody should be talking in them. At least 1 second after start and 2 before end.
+bar: for this clip in normal letters, not capitals."""
+
 
 # ---- finding ------------------------------------------------------------------------------------------------------------
 
@@ -254,9 +259,10 @@ def to_job(d, src, title, look, size, length, words):
             job["cam_h"] = [680 if d["face_fills_camera"] else 620, 800]
     if tall and not keyed:
         job["look"], keyed = "pov", True   # the other templates need a camera over a game
-    wide = 19 if keyed else 99
+    style, wide = app.STYLES.get(look, {}).get("captions") or ("w", 19 if keyed else 99)   # a template can have its own caption colour and line length; those stay in normal letters
+    shout = keyed and "captions" not in app.STYLES.get(look, {})
     plain = lambda t: " ".join("".join(ch for ch in t if ch not in "{}\\" and ch.isprintable()).split())
-    job["caps"] = [{"lines": [["w", l.upper() if keyed else l] for l in textwrap.wrap(plain(t), wide)]} for t in d["captions"] if plain(t)]
+    job["caps"] = [{"lines": [[style, l.upper() if shout else l] for l in textwrap.wrap(plain(t), wide)]} for t in d["captions"] if plain(t)]
     return job
 
 
@@ -292,6 +298,52 @@ def open_at(link, first, last, folder):
         return glob.glob(os.path.join(folder, "raw.*")), ()
 
 
+def crop_x(x):
+    """ffmpeg's crop position: one place (0 left, 1 right), or [[second, place], ...] where the picture jumps to another place on a cut."""
+    steps = sorted(x) if isinstance(x, list) else [[0, x]]
+    out = str(steps[0][1])
+    for t, place in steps[1:]:
+        out = f"if(gte(t,{t:.3f}),{place},{out})"
+    return f"'(iw-ow)*({out})'"
+
+
+def bars_of(video, seek):
+    """A crop that takes baked-in black bars off the top and bottom, or nothing."""
+    found = re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", tool("ffmpeg", "-hide_banner", *seek, "-i", video, "-vf", "fps=4,cropdetect=24:2:0", "-an", "-f", "null", "-", why="The picture could not be measured").stderr)
+    return f"crop=iw:{found[-1][1]}:0:{found[-1][3]}," if found and int(found[-1][1]) >= 300 else ""
+
+
+def stretched(t, a, b, slow):
+    """Where a second of the video ends up when a-b plays `slow` times slower."""
+    return t + (min(max(t, a), b) - a) * (slow - 1)
+
+
+def turn(clip, a, b, slow, picture):
+    """The turn of a story: a-b in slow motion while the sound sinks away, then black and white from b on."""
+    rate = tool("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", clip, why="The moment could not be read").stdout.strip().strip(",")
+    long, half = (b - a) * slow, slow ** 0.5   # atempo goes down to 0.5, so it is used twice
+    graph = (f"[0:v]split=3[x][y][z];[x]trim=0:{a},setpts=PTS-STARTPTS[v0];"
+             f"[y]trim={a}:{b},setpts=(PTS-STARTPTS)*{slow},minterpolate=fps={rate}:mi_mode=mci:mc_mode=aobmc:vsbmc=1,trim=0:{long:.3f},setpts=PTS-STARTPTS[v1];"
+             f"[z]trim={b},setpts=PTS-STARTPTS,split[z0][z1];[z1]crop=1080:{picture}:0:0,hue=s=0,eq=contrast=1.3:brightness=-0.03,vignette=PI/5[z2];[z0][z2]overlay=0:0[v2];"
+             f"[0:a]asplit=3[p][q][r];[p]atrim=0:{a},asetpts=PTS-STARTPTS[a0];"
+             f"[q]atrim={a}:{b},asetpts=PTS-STARTPTS,atempo={1 / half:.4f},atempo={1 / half:.4f},lowpass=f=900,volume=0.35,afade=t=out:st={long * 0.4:.3f}:d={long * 0.5:.3f},apad,atrim=0:{long:.3f}[a1];"
+             f"[r]atrim={b},asetpts=PTS-STARTPTS[a2];[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[v][a]")
+    tool("ffmpeg", "-v", "error", "-y", "-i", clip, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-r", rate, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "48",
+         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", clip + ".turn.mp4", why="The slow motion could not be made")
+    os.replace(clip + ".turn.mp4", clip)
+
+
+def phrases(words):
+    """The heard words as short captions: a new one after a sentence, a pause or 6 words."""
+    out, last = [], None
+    for s, e, w in words:
+        if last is None or s - last > 0.7 or out[-1][-1:] in ".!?" or len(out[-1].split()) >= 6:
+            out.append("")
+        out[-1] = (out[-1] + " " + w.strip()).strip()
+        last = e
+    return out
+
+
 def hook_on_picture(job):
     """For templates with "picture": no white bar and no captions, its two lines stay on the middle of the picture for the whole clip."""
     a, b = job["segs"][0]
@@ -319,9 +371,13 @@ def draft(s, m, look, plain=None):
         sources, seek = open_at(s["link"], first, last, tmp)
         probe = json.loads(tool("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", sources[0], why="The moment could not be read").stdout)["streams"][0]
         width, height = probe["width"], probe["height"]
-        picture = app.STYLES.get(look, {}).get("picture")   # height of the picture on a black screen
+        tpl = app.STYLES.get(look, {})
+        picture = tpl.get("picture")   # height of the picture on a black screen
         if picture and width > height:
-            size, shape = (1080, 1920), f"scale=1080:{picture}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{picture}:(iw-1080)*{plain['x'] if plain else 0.5},pad=1080:1920:-1:-1"
+            place = plain["x"] if plain else 0.5
+            place = [[t - first, x] for t, x in place] if isinstance(place, list) else place
+            size = (1080, 1680 if tpl.get("turn") else 1920)   # with a turn the picture hangs under the white bar, else it is in the middle
+            shape = f"{bars_of(sources[0], seek)}scale=1080:{picture}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{picture}:{crop_x(place)}:0,pad=1080:{size[1]}:0:{0 if tpl.get('turn') else -1}"
         elif height > width:
             size, shape = (1080, 1920), "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
         elif plain:
@@ -351,22 +407,40 @@ def draft(s, m, look, plain=None):
             raise RuntimeError("Nobody could be heard talking in this moment")
         step("Claude is laying out the clip")
         tall = size[1] > size[0]
-        d = {"start": m["start"] - first, "end": m["end"] - first, "bar": plain["bar"], "captions": []} if plain else ask_claude(LAYOUT.format(house=app.house_rules(1, 2, 3) or "none", title=m["title"], width=size[0], height=size[1], cols=-(-size[0] // 120), rows=-(-size[1] // 120), length=length, start=m["start"] - first, end=m["end"] - first,
+        d = {"start": m["start"] - first, "end": m["end"] - first, "bar": plain["bar"], "turn": plain.get("turn"), "captions": phrases([w for w in words if m["start"] - first <= w[0] < m["end"] - first]) if "captions" in tpl else []} if plain else ask_claude(LAYOUT.format(house=app.house_rules(1, 2, 3) or "none", title=m["title"], width=size[0], height=size[1], cols=-(-size[0] // 120), rows=-(-size[1] // 120), length=length, start=m["start"] - first, end=m["end"] - first,
                                      words=" ".join(f"[{a:.1f}] {w}" for a, _, w in words),
-                                     cam="[0, 0, 0, 0], this video is already vertical" if tall else "[x, y, width, height] in pixels of the streamer's own camera picture (a small video of a real person, usually in a corner or at a side), just inside its border. Count the grid lines to its edges: column x 120, row x 120. Without a separate camera, a box of that shape around the main speaker's head and shoulders"),
-                       DRAFT, look_in, "Claude could not lay out the clip")
+                                     cam="[0, 0, 0, 0], this video is already vertical" if tall else "[x, y, width, height] in pixels of the streamer's own camera picture (a small video of a real person, usually in a corner or at a side), just inside its border. Count the grid lines to its edges: column x 120, row x 120. Without a separate camera, a box of that shape around the main speaker's head and shoulders") + (TURN if tpl.get("turn") else ""),
+                       WITH_TURN if tpl.get("turn") else DRAFT, look_in, "Claude could not lay out the clip")
+        if tpl.get("turn") and d.get("turn"):
+            step("Making the slow motion")
+            a, b = d["turn"][0] - (first if plain else 0), d["turn"][1] - (first if plain else 0)
+            if not (d["start"] + 1 <= a < b <= d["end"] - 2 and 0.3 <= b - a <= 2):
+                raise RuntimeError("The slow part must last 0.3 to 2 seconds, start at least 1 second into the clip and end 2 seconds before its end")
+            turn(clip, a, b, tpl["turn"], picture)
+            to = lambda t: stretched(t, a, b, tpl["turn"])
+            words, length, d["start"], d["end"], at = [(to(s), to(e), w) for s, e, w in words], to(length), to(d["start"]), to(d["end"]), to(b)
         job = to_job(d, name + ".mp4", s["creator"], look, size, length, name + ".words.json")
         if plain:
             job.update(bar=240, keep=1680)
             if not words:
                 del job["words"]
-        if picture:
+        if picture and not tpl.get("turn"):
             hook_on_picture(job)
+        elif picture:
+            job.update(bar=240, keep=1680, cap_y=tpl["cap_y"])
+            if d.get("turn") and tpl.get("music") in app.music():   # very quiet, from the turn to the end
+                job["music"] = [[round(at, 2), tpl["music"], tpl["music_level"], round(job["segs"][0][1] - at, 2)]]
         with open(os.path.join(tmp, name + ".words.json"), "w", encoding="utf8") as f:
             json.dump({"segments": [{"start": a, "end": b, "text": w, "words": [{"start": a, "end": b, "word": w}]} for a, b, w in words]}, f, ensure_ascii=False)
         trial = os.path.join(tmp, name + ".json")
         app.write(trial, job)
-        app.check(app.load(trial), job)   # a clip that would not open is never added
+        ready = app.load(trial)
+        if "captions" in tpl:   # whole phrases at once, not word by word
+            for c in ready["caps"]:
+                begin = c["lines"][0][2][0]
+                c["lines"] = [[style, line, [begin] * len(times)] for style, line, times in c["lines"]]
+            app.write(trial, ready)
+        app.check(ready, job)   # a clip that would not open is never added
         for f in (name + ".mp4", name + ".words.json", name + ".json"):   # the job file last: that is what makes it a clip
             shutil.copyfile(os.path.join(tmp, f), os.path.join(work, f))   # a moved file keeps the private permissions of the temporary folder
     return f"{s['campaign']}/work/{name}.json"

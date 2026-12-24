@@ -288,6 +288,7 @@ def describe(job, ids):
 # ---- the tools Claude gets ----------------------------------------------------------------------------------------------
 
 NUM, TEXT = {"type": "number"}, {"type": "string"}
+PAIR = {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}
 TOOLS = [
     {"name": "look", "description": "See the unedited footage at up to 12 moments (seconds of the finished clip). One picture, left to right, 4 per row. Fast. Ask for a single time to get it large with grid lines every 120 source pixels, for measuring the framing.",
      "inputSchema": {"type": "object", "properties": {"times": {"type": "array", "items": NUM, "minItems": 1, "maxItems": 12}}, "required": ["times"]}},
@@ -327,13 +328,13 @@ videos: the newest recordings in the user's Videos folder
 clips: the clips already in the app. rules: campaign. The saved rules of a campaign
 frames: video, times (up to 12, seconds of the video). See the video before choosing
 moments: video, campaign, creator, part ("6:00-2:16:00", optional). Finds the best moments of a talking video or stream, takes some minutes. Returns at once: call status until the list is there
-make: makes the clip, by scan and n from moments, or by video, start, end and title. Also template, creator (the name under the white bar) and campaign (folder name; "my clips" if there is none). facecam false when there is no small streamer camera in the picture: then give bar (2 lines, at most 30 characters each, plain and true, in capitals unless the template's rules say otherwise) x (0-1, which part of a wide picture fills the screen, 0.5 = middle), talk (true when somebody speaks in it, so the words are written down) and top (pixel rows to cut off the top, such as the title bar of a recorded window: 24 for Roblox Player recordings that show one); templates without facecam are those marked so in the brief. Returns at once: call status until the clip is there
+make: makes the clip, by scan and n from moments, or by video, start, end and title. Also template, creator (the name under the white bar) and campaign (folder name; "my clips" if there is none). facecam false when there is no small streamer camera in the picture: then give bar (2 lines, at most 30 characters each, plain and true, in capitals unless the template's rules say otherwise) x (0-1, which part of a wide picture fills the screen, 0.5 = middle; for templates with a picture on black, follow can move it on the cuts instead: [[second of the video, 0-1], ...]), turn (only for templates whose rules ask for one: [start, end], the 0.3 to 2 seconds of the video that play in slow motion, black and white from the end on), talk (true when somebody speaks in it, so the words are written down) and top (pixel rows to cut off the top, such as the title bar of a recorded window: 24 for Roblox Player recordings that show one); templates without facecam are those marked so in the brief. Returns at once: call status until the clip is there
 copy: clip (a name from clips). A new version of a clip; the first one stays as it is
 status: how moments or make is going (waits up to 40 seconds)
 video is a link or file path the user wrote in this chat, or a path from videos.""",
      "inputSchema": {"type": "object", "required": ["action"], "additionalProperties": False, "properties": {
          "action": {"enum": ["videos", "clips", "rules", "frames", "moments", "make", "copy", "status"]}, "video": TEXT, "times": {"type": "array", "items": NUM, "maxItems": 12}, "campaign": TEXT, "creator": TEXT, "part": TEXT,
-         "scan": TEXT, "n": {"type": "integer"}, "start": NUM, "end": NUM, "title": TEXT, "template": TEXT, "facecam": {"type": "boolean"}, "bar": {"type": "array", "items": TEXT, "minItems": 2, "maxItems": 2}, "x": NUM, "talk": {"type": "boolean"}, "top": {"type": "integer"}, "clip": TEXT}}},
+         "scan": TEXT, "n": {"type": "integer"}, "start": NUM, "end": NUM, "title": TEXT, "template": TEXT, "facecam": {"type": "boolean"}, "bar": {"type": "array", "items": TEXT, "minItems": 2, "maxItems": 2}, "x": NUM, "follow": {"type": "array", "items": PAIR, "maxItems": 30}, "turn": PAIR, "talk": {"type": "boolean"}, "top": {"type": "integer"}, "clip": TEXT}}},
 ]
 
 
@@ -503,6 +504,13 @@ def source(me, q):
             if len(bar) != 2 or not bar[0] or not 0 <= q.get("x", 0.5) <= 1:
                 raise ValueError("Without a facecam, give bar (2 lines of at most 30 characters) and x between 0 and 1")
             plain = {"bar": bar, "x": q.get("x", 0.5), "talk": bool(q.get("talk")), "top": min(max(int(q.get("top", 0)), 0), 200)}
+            if app.STYLES[q["template"]].get("turn") and not q.get("turn"):
+                raise ValueError("This template needs turn: [start, end] in seconds of the video. Look at frames to find it")
+            if any(len(p) != 2 or not all(type(n) in (int, float) for n in p) or not 0 <= p[1] <= 1 for p in q.get("follow", [])):
+                raise ValueError("follow is a list of [second, place between 0 and 1]")
+            if q.get("turn") and (len(q["turn"]) != 2 or not all(type(n) in (int, float) for n in q["turn"])):
+                raise ValueError("turn is [start, end] in seconds of the video")
+            plain.update(turn=q.get("turn"), x=q["follow"] if q.get("follow") and app.STYLES[q["template"]].get("picture") else plain["x"])
         s.update(creator=moments.name_of(q.get("creator")) or s["creator"], again=True)
         if not s["creator"]:
             raise ValueError("Give creator: the name under the white bar")
