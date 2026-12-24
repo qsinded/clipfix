@@ -35,7 +35,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
 #snd,#mus{max-width:150px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-#tl{position:relative;height:252px;margin-left:86px;touch-action:none;user-select:none}
+#tl{position:relative;margin-left:86px;touch-action:none;user-select:none}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -96,7 +96,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
     <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
-    <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
+    <button id="addbig">Add big camera</button><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
     <span id="picked" class="push"></span>
     <button id="split" title="Cut the selected sound or song in two at the yellow line (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
@@ -171,7 +171,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Step 0.1 seconds. With <kbd>Shift</kbd>, 1 second.</dd>
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends.</dd>
-    <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom or color</dd>
+    <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom, speed or color</dd>
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
     <dt><kbd>S</kbd></dt><dd>Split the selected sound or song at the yellow line</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
@@ -196,9 +196,13 @@ let S, setup, clip, job, seen, subs = [], sel = null, past = [], future = [], ex
 const isPov = () => !!setup.styles[job.look || 'pov']?.keys
 
 // ---- time: the job counts in seconds of the source video; the timeline counts in seconds of the finished clip
-const total = () => job.segs.reduce((n, [a, b]) => n + b - a, 0)
-function toOut(t) { let at = 0; for (const [a, b] of job.segs) { if (t <= b) return at + Math.max(t - a, 0); at += b - a } return at }
-function toSrc(o) { let at = 0; for (const [a, b] of job.segs) { if (o <= at + b - a) return a + Math.max(o - at, 0); at += b - a } return job.segs.at(-1)[1] }
+const rateAt = t => job.speed?.find(([a, b]) => t >= a && t < b)?.[2] || 1
+function plays() {   // like play() in the renderer: the cuts as [start, end, speed]
+  return job.segs.flatMap(([a, b]) => { const c = [...new Set([a, b, ...(job.speed || []).flatMap(s => s.slice(0, 2)).filter(t => t > a && t < b)])].sort((x, y) => x - y); return c.slice(1).map((z, i) => [c[i], z, rateAt(c[i])]) })
+}
+const total = () => toOut(job.segs.at(-1)[1])
+function toOut(t) { let at = 0; for (const [a, b, r] of plays()) { if (t <= b) return at + Math.max(t - a, 0) / r; at += (b - a) / r } return at }
+function toSrc(o) { let at = 0; for (const [a, b, r] of plays()) { if (o <= at + (b - a) / r) return a + Math.max(o - at, 0) * r; at += (b - a) / r } return job.segs.at(-1)[1] }
 const fmt = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 const round = t => Math.round(t * 1000) / 1000
 const start = c => Math.min(...c.lines.map(l => l[2][0])), text = c => c.lines.map(l => l[1]).join(' ')
@@ -508,7 +512,7 @@ function sing(o) {
   }
 }
 const now = () => playing && !video.seeking ? Math.min(toOutIn(seg, video.currentTime), total()) : held
-function toOutIn(i, t) { let at = 0; for (let k = 0; k < i; k++) at += job.segs[k][1] - job.segs[k][0]; return at + Math.max(t - job.segs[i][0], 0) }
+const toOutIn = (i, t) => toOut(Math.max(t, job.segs[i][0]))
 function seek(o) {
   held = Math.min(Math.max(o, 0), total() - .02); hush()
   const t = toSrc(held); seg = Math.max(job.segs.findIndex(([a, b]) => t >= a && t <= b), 0)
@@ -518,10 +522,16 @@ function follow(o) {
   if (video.seeking) return
   sing(o)
   held = o
+  pace(video.currentTime)
   if (video.currentTime >= job.segs[seg][1] - .01 || video.ended) {
     if (seg + 1 < job.segs.length) { seg++; held = toOutIn(seg, job.segs[seg][0]); video.currentTime = job.segs[seg][0]; if (video.paused) video.play() }
     else { pause(); held = total() - .02 }
   }
+}
+function pace(t) {   // in slow motion the video's own sound is quiet, like in the renderer
+  const r = rateAt(t)
+  if (video.playbackRate != r) video.playbackRate = r
+  video.volume = (job.voice ?? 1) * (r < 1 ? .35 : 1)
 }
 function pause() { if (!clip) return; playing = false; hush(); video.pause(); Object.values(extra).forEach(v => v.pause()) }
 function toggle() {
@@ -531,12 +541,16 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], music: ['Music', 80], big: ['Big camera', 108], zooms: ['Zooms', 136], flashes: ['Flashes', 164], marks: ['Circles', 192], bw: ['Black/white', 220]}
+const ROWS = {caps: 'Captions', notes: 'Story notes', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
+const rowsNow = () => Object.keys(ROWS).filter(r => r == 'notes' ? isPov() && job.notes?.length : r == 'guests' ? !isPov() && job.guests?.length : true)   // rare ones only when the clip has them
+const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
 function items() {
   return [
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
     ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
+    ...(isPov() ? (job.notes || []).map((n, i) => ({row: 'notes', i, a: n[0], z: n[1], name: n[2], colour: '#4b5563'})) : (job.guests || []).map((g, i) => ({row: 'guests', i, a: g.start, z: g.end, name: 'friend’s camera', colour: '#7a4a86'}))),
+    ...(job.speed || []).map((s, i) => ({row: 'speed', i, a: s[0], z: s[1], name: paceName(s[2]), colour: s[2] < 1 ? '#0f766e' : '#a16207'})),
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
     ...(job.marks || []).map((m, i) => ({row: 'marks', i, a: m[0], z: m[1], name: 'circle', colour: '#c2141b'})),
@@ -552,15 +566,17 @@ function draw() {
   Object.assign(ruler, {tabIndex: 0, role: 'slider', ariaLabel: 'Position in the clip', ariaValueMin: 0, ariaValueMax: T.toFixed(1), ariaValueNow: now().toFixed(1), ariaValueText: fmt(now())}); ruler.dataset.key = 'ruler'
   for (let s = 0; s <= T; s += T > 40 ? 5 : 2) ruler.append(el('span', '', {left: s / T * 100 + '%'}, s + 's'))
   tl.append(ruler)
-  for (const [name, top] of Object.values(ROWS)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, name), el('div', 'track', {top: top + 'px', height: '26px'}))
-  let at = 0
-  for (const [a, b] of job.segs.slice(0, -1)) { at += b - a; tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
+  const tops = {}
+  rowsNow().forEach((r, i) => tops[r] = 24 + 28 * i)
+  tl.style.height = 28 * rowsNow().length + 28 + 'px'
+  for (const [r, top] of Object.entries(tops)) tl.append(el('div', 'lab', {top: top + 4 + 'px'}, ROWS[r]), el('div', 'track', {top: top + 'px', height: '26px'}))
+  for (const [, b] of job.segs.slice(0, -1)) { const at = toOut(b); tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
   for (const it of items()) {
-    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = ROWS[it.lane || it.row], e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: lane[1] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
+    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
-    e.setAttribute('aria-label', `${it.name}, ${lane[0]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
+    e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (z) e.append(el('i', '', {}))
-    if (it.end || it.row == 'bw') e.append(el('i', 'from', {}))
+    if (it.end || ['bw', 'speed', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) } }
     e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
@@ -643,6 +659,15 @@ function picked(el) {
     if (b) for (const [name, by] of [['Higher', -40], ['Lower', 40]]) add(name, () => moveCap(it.i, fitCaps(b.mid + by, it.i)))
     if (c.y != null) add('Back with the others', () => edit(() => { delete c.y }))
   }
+  if (it.row == 'speed') {
+    const s = el('select', '', {}), r = job.speed[it.i][2]; s.setAttribute('aria-label', 'Speed'); s.dataset.key = 'picked'
+    for (const v of [...new Set([.25, .3333, .5, .75, 1.5, 2, 3, 5, r])].sort((x, y) => x - y)) s.add(new Option(paceName(v), v))
+    s.value = r; s.onchange = () => edit(() => { job.speed[it.i][2] = +s.value }); p.append(s)
+  }
+  if (it.row == 'notes') {
+    const v = el('input', '', {}); v.value = it.name; v.setAttribute('aria-label', 'Story note'); v.dataset.key = 'picked'
+    v.onchange = () => edit(() => { if (v.value.trim()) job.notes[it.i][2] = v.value.trim() }); p.append(v)
+  }
   if (it.row == 'marks') p.append('Drag the circle in the preview to move it')
   if (it.row == 'zooms') {
     const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
@@ -671,6 +696,24 @@ function move(it, d, edge) {   // d in seconds of the finished clip
     const {a, z} = span(it.row, s), from = s[4] || 0, by = edge == 'from' ? Math.min(Math.max(d, -from, -a), z - a - .1) : Math.min(Math.max(d, .1 - (z - a)), T - z)
     s[2] ??= 1; s[4] = from
     if (edge == 'from') { s[0] = round(toSrc(a + by)); s[3] = round(z - a - by); s[4] = round(from + by) } else s[3] = round(z - a + by)
+    return
+  }
+  if (it.row == 'speed') {   // measured without its own speed, so the end you drag stays under the pointer
+    const all = job.speed, me = all[it.i], r = me[2], last = job.segs.at(-1)[1]
+    let [a, b] = me
+    job.speed = all.filter(x => x != me)
+    const by = (t, d) => toSrc(Math.min(Math.max(toOut(t) + d, 0), total()))
+    if (edge == 'from') a = Math.min(by(a, d), b - .1)
+    else if (edge) b = Math.max(by(b, d * r), a + .1)
+    else { const to = Math.min(by(a, d), last - (b - a)); b += to - a; a = to }
+    job.speed = all; me[0] = round(a); me[1] = round(b)
+    return
+  }
+  if (it.row == 'guests') {   // their video stays in step with the main one
+    const g = job.guests[it.i], from = toOut(g.start), by = put(g.start) - g.start
+    if (edge && edge != 'from') { g.end = round(Math.max(put(g.end), g.start + .2)); return }
+    if (edge) g.start = round(Math.min(g.start + by, g.end - .2)); else { g.start = round(g.start + by); g.end = round(g.end + by) }
+    g.at = Math.max(round(g.at + toOut(g.start) - from), 0)
     return
   }
   if (!it.z) { job[it.row][it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
@@ -752,6 +795,7 @@ $('musfile').onchange = async () => {
 $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
 $('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
 $('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
+$('addspeed').onclick = () => edit(() => { const a = round(toSrc(Math.min(now(), total() - .5))), end = job.segs.find(s => a < s[1])[1]; (job.speed ||= []).push([a, round(Math.min(a + .7, end)), .3333]); sel = {row: 'speed', i: job.speed.length - 1} })
 $('addbw').onclick = () => edit(() => { (job.bw ||= []).push([round(toSrc(Math.min(now(), total() - .5))), job.segs.at(-1)[1]]); sel = {row: 'bw', i: job.bw.length - 1} })
 $('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
 $('addmark').onclick = () => edit(() => { const a = round(toSrc(now())); (job.marks ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), 975, 900]); sel = {row: 'marks', i: job.marks.length - 1} })

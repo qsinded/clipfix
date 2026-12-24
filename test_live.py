@@ -39,6 +39,21 @@ class Edits(unittest.TestCase):
         self.do("flash", start=10, name="red")
         self.assertEqual((self.job["sfx"][1][0], self.job["zooms"], self.job["flashes"]), (32, [[19, 31, 1.3]], [[30, "red"]]))
 
+    def test_slow_motion(self):
+        self.do("tempo", start=4, end=5, amount=0.25)            # source 14-15 now takes 4 s
+        self.assertEqual(self.job["speed"], [[14, 15, 0.25]])
+        self.assertIn("tempo 4.00-8.00: 4 times slower", live.describe(self.job, self.ids))
+        self.do("sound", start=9, name="pop")
+        self.assertEqual(self.job["sfx"][1][0], 16)
+        self.do("flash", start=6)
+        self.assertEqual(self.job["flashes"][0][0], 14.5)
+        self.do("tempo", id=self.ids["speed"][0], amount=2)
+        self.assertEqual(self.job["speed"], [[14, 15, 2]])
+        self.bad("overlap", "tempo", start=4, end=6, amount=2)
+        self.bad("between 0.1 and 8", "tempo", start=1, end=2, amount=1)
+        self.do("trim", start=3, end=5)
+        self.assertEqual((self.job["speed"], self.job["segs"]), ([], [[10, 13], [15.5, 20], [30, 40]]))
+
     def test_ids_survive_other_edits(self):
         self.do("caption", start=0, end=0.8, lines=[{"text": "wait"}])
         self.assertEqual((live.cap_text(self.job["caps"][0]), self.ids["caps"][1]), ("wait", "c1"))

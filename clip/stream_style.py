@@ -16,13 +16,13 @@ Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps,
   music  songs from the sounds folder's music folder, [t, file, volume, length, offset] like sfx
   sfx    1-3 only: boom on the punch, pop when a face or message appears
   cap_y  middle of every caption, in pixels from the top (0-1920). Left out: the look decides
-  zooms, flashes, font   as in pov_style.py; a zoom punches in on the camera
+  zooms, flashes, speed, font   as in pov_style.py; a zoom punches in on the camera
 Caption "shout": true = capitals and bigger. Caption "hot": true = the style's accent colour.
 """
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, flashes, grey, fonts_here, load_styles, marks, out_time, own_sound, sounds, splits, ts, zoom_at, zoomed
+from pov_style import BAR, DEBLOCK, align, bar_of, flashes, frame_rate, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -87,12 +87,12 @@ def pieces(job):
 def build(job):
     style = style_of(job)
     font, size, hook_size, upper, limit, line_h = (style[k] for k in ("font", "size", "hook_size", "upper", "limit", "line_h"))
-    segs, ev = job["segs"], []
+    segs, ev = play(job), []
     top, SMALL, BIG = layout(job)
     o = lambda t: out_time(segs, t)
     if "words" in job:
-        align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
-    end = sum(b - a for a, b in segs)
+        align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], job["segs"])
+    end = o(segs[-1][1])
     big = windows(job)
     add = lambda layer, a, b, tags, text, name="": ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},T,{name},0,0,0,,{{{tags}}}{text}")
     case = str.upper if upper else str.lower
@@ -157,8 +157,9 @@ def main(jobfile, out):
     text, faces = build(job)
     ass = os.path.splitext(os.path.basename(jobfile))[0] + ".ass"
     open(ass, "w", encoding="utf8").write(text)
-    total, sh, gy = sum(b - a for a, b in job["segs"]), job.get("src_h", 1080), job.get("game_y", 0)
-    o = lambda t: out_time(job["segs"], t)
+    segs, sh, gy = play(job), job.get("src_h", 1080), job.get("game_y", 0)
+    o = lambda t: out_time(segs, t)
+    total, fps = o(segs[-1][1]), frame_rate(job["src"]) if job.get("speed") else None
     f, inputs, pcs = "", ["-i", job["src"]], pieces(job)
     top, SMALL, BIG = layout(job)
     gx = job.get("game_x", 0.5)
@@ -167,7 +168,7 @@ def main(jobfile, out):
         ch = BIG if is_big else SMALL
         gh = 1920 - top - ch
         gw = round((sh - gy) * 1080 / gh / 2) * 2
-        f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS,fps=60,split[c{i}][g{i}];[c{i}]{fit(zoomed(job['cam'], zoom_at(job, a)), 1080, ch)},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
+        f += (f"[0:v]trim={a}:{b},setpts=PTS-STARTPTS{paced(job, a, b, fps)},fps=60,split[c{i}][g{i}];[c{i}]{fit(zoomed(job['cam'], zoom_at(job, a)), 1080, ch)},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{i}];"
               f"[g{i}]crop={gw}:{sh - gy}:(iw-{gw})*{gx[is_big]}:{gy},scale=1080:{gh}:flags=lanczos[gg{i}];[cc{i}][gg{i}]vstack,pad=1080:1920:0:{top}:black,setsar=1[v{i}];")
     f += "".join(f"[v{i}]" for i in range(len(pcs))) + f"concat=n={len(pcs)}:v=1:a=0[base];"
     last, n = "base", 1
@@ -195,7 +196,7 @@ def main(jobfile, out):
         last, n = f"p{k}", n + 1
     f += f"[{last}]{grey(job)}ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
     for i, (a, b) in enumerate(job["segs"]):
-        f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
+        f += own_audio(job, i, a, b)
     f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)}[voice];"
     files, mix = sounds(job, n)
     inputs += files

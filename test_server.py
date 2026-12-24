@@ -85,6 +85,12 @@ class Rules(unittest.TestCase):
             self.bad(bw=[w])
         for y in (-1921, 1921, "0", None, True, float("nan")):
             self.bad(vid_y=y)
+        server.check(job(speed=[[14, 15, 2.5], [12, 14, 0.3333]]), job())
+        for w in ([12, 12, 0.5], [12, 14], [12, 14, 0], [12, 14, 20], [12, 14, "2"], [-1, 4, 2]):
+            self.bad(speed=[w])
+        self.bad(speed=[[12, 14, 0.5], [13, 15, 2]])
+        server.check(job(notes=[[12, 14, "later"]]), job())
+        self.bad(notes=[[14, 12, "later"]])
         self.assertTrue(any("seizures" in w for w in server.warnings(job(flashes=[[11 + n / 5, "white"] for n in range(4)]), "")))
         self.assertEqual(server.warnings(job(flashes=[[11 + n / 2, "white"] for n in range(4)]), ""), [])
 
@@ -113,6 +119,13 @@ class Rules(unittest.TestCase):
 class Frames(unittest.TestCase):
     def test_slice_crosses_a_cut(self):
         self.assertEqual(server.slice_segs([[10, 20], [30, 40]], 9.5, 10.5), [[19.5, 20], [30, 30.5]])
+
+    def test_slice_inside_slow_motion(self):
+        segs = server.pov_style.play({"segs": [[10, 20], [30, 40]], "speed": [[12, 13, 0.25]]})
+        self.assertEqual(server.slice_segs(segs, 1, 4), [[11, 12.5]])   # one piece, not cut where the speed changes
+        self.assertEqual(server.slice_segs(segs, 12.5, 13.5), [[19.5, 20], [30, 30.5]])
+        j, t = server.frame_job(job(speed=[[12, 13, 0.25]]), 4)
+        self.assertAlmostEqual(server.pov_style.out_time(server.pov_style.play(j), 12.5), t)   # still the same moment
 
     def test_guest_video_keeps_its_place(self):
         g = {"src": "b.mp4", "at": 5, "start": 12, "end": 18, "cam": [0, 0, 9, 9]}

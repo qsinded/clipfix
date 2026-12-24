@@ -313,24 +313,13 @@ def bars_of(video, seek):
     return f"crop=iw:{found[-1][1]}:0:{found[-1][3]}," if found and int(found[-1][1]) >= 300 else ""
 
 
-def stretched(t, a, b, slow):
-    """Where a second of the video ends up when a-b plays `slow` times slower."""
-    return t + (min(max(t, a), b) - a) * (slow - 1)
-
-
-def turn(clip, a, b, slow):
-    """The turn of a story: a-b in slow motion while the sound sinks away. The black and white after it is the job's "bw", so it can be moved."""
-    rate = tool("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", clip, why="The moment could not be read").stdout.strip().strip(",")
-    long, half = (b - a) * slow, slow ** 0.5   # atempo goes down to 0.5, so it is used twice
-    graph = (f"[0:v]split=3[x][y][z];[x]trim=0:{a},setpts=PTS-STARTPTS[v0];"
-             f"[y]trim={a}:{b},setpts=(PTS-STARTPTS)*{slow},minterpolate=fps={rate}:mi_mode=mci:mc_mode=aobmc:vsbmc=1,trim=0:{long:.3f},setpts=PTS-STARTPTS[v1];"
-             f"[z]trim={b},setpts=PTS-STARTPTS[v2];"
-             f"[0:a]asplit=3[p][q][r];[p]atrim=0:{a},asetpts=PTS-STARTPTS[a0];"
-             f"[q]atrim={a}:{b},asetpts=PTS-STARTPTS,atempo={1 / half:.4f},atempo={1 / half:.4f},lowpass=f=900,volume=0.35,afade=t=out:st={long * 0.4:.3f}:d={long * 0.5:.3f},apad,atrim=0:{long:.3f}[a1];"
-             f"[r]atrim={b},asetpts=PTS-STARTPTS[a2];[v0][a0][v1][a1][v2][a2]concat=n=3:v=1:a=1[v][a]")
-    tool("ffmpeg", "-v", "error", "-y", "-i", clip, "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-r", rate, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-g", "48",
-         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", clip + ".turn.mp4", why="The slow motion could not be made")
-    os.replace(clip + ".turn.mp4", clip)
+def add_turn(job, a, b, tpl, songs):
+    """The turn of a story as items on the timeline: a-b in slow motion, then black and white and very quiet music to the end."""
+    end = job["segs"][-1][1]
+    a, b = round(a, 2), round(b, 2)
+    job.update(speed=[[a, b, round(1 / tpl["turn"], 4)]], bw=[[b, end]])
+    if tpl.get("music") in songs:
+        job["music"] = [[b, tpl["music"], tpl["music_level"], round(end - b, 2)]]
 
 
 def phrases(words):
@@ -412,13 +401,9 @@ def draft(s, m, look, plain=None):
                                      cam="[0, 0, 0, 0], this video is already vertical" if tall else "[x, y, width, height] in pixels of the streamer's own camera picture (a small video of a real person, usually in a corner or at a side), just inside its border. Count the grid lines to its edges: column x 120, row x 120. Without a separate camera, a box of that shape around the main speaker's head and shoulders") + (TURN if tpl.get("turn") else ""),
                        WITH_TURN if tpl.get("turn") else DRAFT, look_in, "Claude could not lay out the clip")
         if tpl.get("turn") and d.get("turn"):
-            step("Making the slow motion")
             a, b = d["turn"][0] - (first if plain else 0), d["turn"][1] - (first if plain else 0)
             if not (d["start"] + 1 <= a < b <= d["end"] - 2 and 0.3 <= b - a <= 2):
                 raise RuntimeError("The slow part must last 0.3 to 2 seconds, start at least 1 second into the clip and end 2 seconds before its end")
-            turn(clip, a, b, tpl["turn"])
-            to = lambda t: stretched(t, a, b, tpl["turn"])
-            words, length, d["start"], d["end"], at = [(to(s), to(e), w) for s, e, w in words], to(length), to(d["start"]), to(d["end"]), to(b)
         job = to_job(d, name + ".mp4", s["creator"], look, size, length, name + ".words.json")
         if plain:
             job.update(bar=240, keep=1680)
@@ -429,9 +414,7 @@ def draft(s, m, look, plain=None):
         elif picture:
             job.update(bar=240, keep=1680, cap_y=tpl["cap_y"])
             if d.get("turn"):
-                job["bw"] = [[round(at, 2), job["segs"][0][1]]]
-            if d.get("turn") and tpl.get("music") in app.music():   # very quiet, from the turn to the end
-                job["music"] = [[round(at, 2), tpl["music"], tpl["music_level"], round(job["segs"][0][1] - at, 2)]]
+                add_turn(job, a, b, tpl, app.music())
         with open(os.path.join(tmp, name + ".words.json"), "w", encoding="utf8") as f:
             json.dump({"segments": [{"start": a, "end": b, "text": w, "words": [{"start": a, "end": b, "word": w}]} for a, b, w in words]}, f, ensure_ascii=False)
         trial = os.path.join(tmp, name + ".json")

@@ -59,9 +59,13 @@ class Pure(unittest.TestCase):
         self.assertEqual(size("iboclips"), (240, None))   # this template has camera sizes of its own
         self.assertEqual(size("pov"), (None, None))
 
-    def test_time_after_a_turn(self):
-        to = lambda t: round(moments.stretched(t, 7, 8, 3), 3)
-        self.assertEqual([to(t) for t in (0, 7, 7.5, 8, 20)], [0, 7, 8.5, 10, 22])
+    def test_a_turn_becomes_items_on_the_timeline(self):
+        j = {"segs": [[0, 20]]}
+        moments.add_turn(j, 7, 8, {"turn": 3, "music": "song.mp3", "music_level": 0.16}, ["song.mp3"])
+        self.assertEqual(j, {"segs": [[0, 20]], "speed": [[7, 8, 0.3333]], "bw": [[8, 20]], "music": [[8, "song.mp3", 0.16, 12]]})
+        j = {"segs": [[0, 20]]}
+        moments.add_turn(j, 7, 8, {"turn": 2}, [])
+        self.assertNotIn("music", j)
 
     def test_the_picture_follows_the_cuts(self):
         self.assertEqual(moments.crop_x(0.5), "'(iw-ow)*(0.5)'")
@@ -70,16 +74,6 @@ class Pure(unittest.TestCase):
     def test_heard_words_become_short_captions(self):
         words = [(i * 0.3, i * 0.3 + 0.2, w) for i, w in enumerate("What's for dinner? one two three four five six seven".split())] + [(9, 9.2, "Oh")]
         self.assertEqual(moments.phrases(words), ["What's for dinner?", "one two three four five six", "seven", "Oh"])
-
-    def test_a_turn_slows_the_picture_and_leaves_the_colour_to_the_job(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            clip, run = os.path.join(tmp, "a.mp4"), subprocess.run
-            run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=1080x1680:r=24:d=4", "-f", "lavfi", "-i", "sine=d=4", "-pix_fmt", "yuv420p", "-preset", "ultrafast", clip], check=True)
-            moments.turn(clip, 1, 1.5, 3)
-            self.assertAlmostEqual(float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip], capture_output=True, text=True).stdout), 5, delta=0.15)
-            pixel = lambda t: list(run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", clip, "-frames:v", "1", "-vf", "crop=2:2:540:600,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout)
-            for t in (2.2, 3):
-                self.assertGreater(pixel(t)[0] - pixel(t)[2], 150)
 
     def test_a_picture_template_keeps_its_hook_on_the_picture(self):
         keys = {k: ["Arial", 66, "101010", 0] for k in server.pov_style.KEYS}

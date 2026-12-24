@@ -1,5 +1,6 @@
 """Existing clips must come out exactly as before the styles moved into files. `python test_styles.py save` stores the reference."""
-import copy, glob, hashlib, json, os, re, sys, unittest
+import copy, glob, hashlib, json, os, re, subprocess, sys, tempfile, unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 SKILL = os.path.expanduser("~/.claude/skills/clip")
@@ -111,6 +112,42 @@ class Styles(unittest.TestCase):
         self.assertIn("'gte(t,2.000)*lt(t,6.000)'", pov_style.grey({**j, "bw": [[2, 12]]}))
         self.assertIn("'gte(t,6.000)'", pov_style.grey({**j, "bw": [[12, 20]]}))
         self.assertEqual(pov_style.grey({**j, "bw": [[5, 9]]}), "")   # all of it was cut out
+
+    def test_a_speed_change_moves_everything_after_it(self):
+        j = {"segs": [[0, 4], [10, 20]], "speed": [[2, 12, 0.5]]}   # it runs across a cut
+        self.assertEqual(pov_style.play(j), [[0, 2, 1], [2, 4, 0.5], [10, 12, 0.5], [12, 20, 1]])
+        self.assertEqual([pov_style.out_time(pov_style.play(j), t) for t in (2, 3, 4, 11, 12, 20)], [2, 4, 6, 8, 10, 18])
+        self.assertIn("'gte(t,10.000)'", pov_style.grey({**j, "bw": [[12, 20]]}))
+        self.assertEqual(pov_style.splits(j, 0, 4), [(0, 2), (2, 4)])
+        end = lambda s, job: [l.split(",")[2] for l in s.splitlines() if l.startswith("Dialogue: 3,")]
+        caps = [{"lines": [["w", "one", [3]]], "end": 5}]
+        for look, build in (("pov", pov_style.build), ("iboclips", lambda j: stream_style.build(j)[0])):
+            made = build(self.job(look=look, speed=[[1, 2, 0.25]], caps=copy.deepcopy(caps)))
+            self.assertEqual(end(made, None), ["0:00:08.00"])
+            self.assertIn("0:00:13.00", made)   # the white bar stays to the new end
+
+    def test_speed_is_rendered(self):
+        run = subprocess.run
+        with tempfile.TemporaryDirectory() as tmp:
+            here = os.getcwd()
+            self.addCleanup(os.chdir, here)
+            for name, size in (("pov", "1080x1920"), ("iboclips", "1920x1080")):
+                run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=s={size}:r=24:d=3", "-f", "lavfi", "-i", "sine=d=3", "-pix_fmt", "yuv420p", "-preset", "ultrafast", f"{tmp}/{name}.mp4"], check=True)
+            def go(case):
+                look, script, rate = case
+                j, name = self.job(look=look, src=look + ".mp4", segs=[[0, 3]], speed=[[1, 1.5, rate]]), f"{tmp}/{look}{rate}"
+                j["caps"][0].update(end=2, lines=[["w", "no", [1]]])
+                if look == "pov":
+                    del j["cam"]
+                with open(name + ".json", "w") as f:
+                    json.dump(j, f)
+                r = run([sys.executable, os.path.join(SKILL, script), name + ".json", name + ".mp4"], capture_output=True, text=True)
+                return case, r.returncode, r.stderr, run(["ffprobe", "-v", "error", "-show_entries", "stream=duration", "-of", "csv=p=0", name + ".mp4"], capture_output=True, text=True).stdout.split()
+            with ThreadPoolExecutor(2) as pool:
+                for case, code, err, got in pool.map(go, [(*s, r) for s in (("pov", "pov_style.py"), ("iboclips", "stream_style.py")) for r in (0.3333, 2.5)]):
+                    self.assertEqual((code, err, len(got)), (0, "", 2), case)
+                    for d in got:   # picture and sound
+                        self.assertAlmostEqual(float(d), 2.5 + 0.5 / case[2], delta=0.06, msg=f"{case} {got}")
 
     def test_a_picture_on_black_is_not_cut_by_the_bar(self):
         with mock.patch.object(pov_style, "PICTURED", {"show"}):

@@ -14,6 +14,8 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
 Black and white: "bw": [[start, end]] takes the colour out of the picture there; bar, captions and flashes keep theirs.
+Slow motion and fast parts: "speed": [[start, end, 0.33]] plays that part at that speed (0.33 = 3 times slower, 2 = twice as fast). Everything after it
+moves along, because all other times are seconds of the source too. In slow motion the video's own sound sinks away.
 Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
 "voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper).
 "vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
@@ -59,10 +61,10 @@ FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5)}   # colou
 
 def flashes(job, top):
     """[(start, end, tags, drawing)] in clip time: a colour over the picture that fades out, under the captions."""
-    out = []
+    out, segs = [], play(job)
     for t, name in job.get("flashes", []):
         colour, see, last = FLASH[name]
-        a, b = out_time(job["segs"], t), out_time(job["segs"], t + last)
+        a, b = out_time(segs, t), out_time(segs, t + last * rate_at(job, t))
         if b > a:
             out.append((a, b, f"\\an7\\pos(0,0)\\bord0\\shad0\\1c&H{colour}&\\1a&H{see}&\\fad(0,{round((b - a) * 1000)})\\p1", f"m 0 {top} l 1080 {top} 1080 1920 0 1920"))
     return out
@@ -70,9 +72,9 @@ def flashes(job, top):
 
 def marks(job):
     """[(start, end, tags, drawing)] in clip time, like flashes: a still red circle and an arrow that taps it every 0.6 s (youtube.com/shorts/ClCu_WI3Grw)."""
-    out, dot = [], lambda r, k, x, y: f"{x + r * math.cos(k * math.pi / 24):.0f} {y + r * math.sin(k * math.pi / 24):.0f}"
+    segs, out, dot = play(job), [], lambda r, k, x, y: f"{x + r * math.cos(k * math.pi / 24):.0f} {y + r * math.sin(k * math.pi / 24):.0f}"
     for s, e, x, y in job.get("marks", []):
-        a, b, side = out_time(job["segs"], s), out_time(job["segs"], e), -1 if x >= 540 else 1   # the arrow comes from the middle of the screen
+        a, b, side = out_time(segs, s), out_time(segs, e), -1 if x >= 540 else 1   # the arrow comes from the middle of the screen
         tags = lambda place: f"\\an7\\{place}\\bord0\\shad0\\1c&H0000E6&\\p1"
         ring = [dot(90, k, x, y) for k in range(49)] + [dot(81, k, x, y) for k in range(48, -1, -1)]
         # along the arrow and across it, from its tip, then turned 45 degrees
@@ -90,6 +92,52 @@ def zoom_at(job, t):
     return next((z[2] for z in job.get("zooms", []) if z[0] <= t < z[1]), 1)
 
 
+def rate_at(job, t):
+    return next((r for a, b, r in job.get("speed", []) if a <= t < b), 1)
+
+
+def play(job):
+    """The segments as [start, end, speed], cut wherever the speed changes. out_time() needs these."""
+    out = []
+    for a, b in job["segs"]:
+        cuts = sorted({a, b, *(t for s in job.get("speed", []) for t in s[:2] if a < t < b)})
+        out += [[x, y, rate_at(job, x)] for x, y in zip(cuts, cuts[1:])]
+    return out
+
+
+def frame_rate(src):
+    n, d = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", src], capture_output=True, text=True, check=True).stdout.strip().strip(",").split("/")
+    return n + "/" + d, int(n) / int(d)
+
+
+def paced(job, a, b, fps):
+    """Filter that plays the trimmed picture a-b at its speed. Too few pictures for slow motion: the missing ones are made up."""
+    r, long = rate_at(job, a), (b - a) / rate_at(job, a)
+    if r == 1:
+        return ""
+    if fps[1] * r >= 19:
+        return f",setpts=PTS/{r},fps={fps[0]},tpad=stop_mode=clone:stop_duration=1,trim=0:{long:.4f}"
+    run_up = 3 / fps[1] / r   # minterpolate swallows the first and last pictures: give it copies to swallow
+    return (f",tpad=start=3:stop=6:start_mode=clone:stop_mode=clone,setpts=PTS/{r},minterpolate=fps={fps[0]}:mi_mode=mci:mc_mode=aobmc:vsbmc=1,"
+            f"trim={run_up:.4f}:{run_up + long:.4f},setpts=PTS-STARTPTS")
+
+
+def own_audio(job, i, a, b, card=False):
+    """Filters for the video's own sound of part a-b, as [a<i>], with short fades at its cuts."""
+    f, parts = "", [[a, b, 1]] if card else play({"segs": [[a, b]], "speed": job.get("speed", [])})
+    many, long = len(parts) > 1, out_time(parts, b)
+    fades = f"afade=t=in:d=0.04,afade=t=out:st={long - 0.05:.3f}:d=0.05[a{i}];"
+    for k, (s, e, r) in enumerate(parts):
+        last, left, tempo = (e - s) / r, r, ""
+        while left < 0.5 or left > 2:   # one atempo does half to double
+            step = 0.5 if left < 0.5 else 2
+            tempo, left = tempo + f",atempo={step}", left / step
+        if r != 1:
+            tempo += f",atempo={left:.4f}" + (f",lowpass=f=900,volume=0.35,afade=t=out:st={last * 0.4:.3f}:d={last * 0.5:.3f}" if r < 1 else "") + f",apad,atrim=0:{last:.4f}"
+        f += f"[0:a:0]atrim={s}:{e},asetpts=PTS-STARTPTS{tempo}" + (f"[a{i}p{k}];" if many else f",{fades}")
+    return f + ("".join(f"[a{i}p{k}]" for k in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1,{fades}" if many else "")
+
+
 def zoomed(box, z):
     """The middle of a crop box, z times closer."""
     x, y, w, h = box
@@ -102,8 +150,8 @@ def even(box):
 
 
 def splits(job, a, b, *more):
-    """The part a-b cut wherever a zoom (or another change) starts or ends."""
-    cuts = sorted({a, b, *(t for z in job.get("zooms", []) for t in z[:2] if a < t < b), *(t for t in more if a < t < b)})
+    """The part a-b cut wherever a zoom, a speed (or another change) starts or ends."""
+    cuts = sorted({a, b, *(t for z in job.get("zooms", []) + job.get("speed", []) for t in z[:2] if a < t < b), *(t for t in more if a < t < b)})
     return list(zip(cuts, cuts[1:]))
 
 
@@ -113,11 +161,13 @@ def ts(t):
 
 
 def out_time(segs, t):
+    """Where a second of the source lands in the finished clip. segs: from play(), or plain [start, end] at normal speed."""
     at = 0
-    for a, b in segs:
+    for a, b, *r in segs:
+        r = r[0] if r else 1
         if t <= b:
-            return at + max(t - a, 0)
-        at += b - a
+            return at + max(t - a, 0) / r
+        at += (b - a) / r
     return at
 
 
@@ -158,14 +208,14 @@ def align(caps, heard, segs):
 
 
 def build(job):
-    ev, segs, top = [], job["segs"], bar_of(job)
+    ev, segs, top = [], play(job), bar_of(job)
     keys = KEYED.get(job.get("look"), KEYS)
     k0 = top / BAR   # a smaller bar gets smaller text
     small = lambda size: f"\\fs{round(size * k0)}" if k0 != 1 else ""
     if "words" in job:
-        align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], segs)
+        align(job["caps"], [(s + job.get("shift", 0), e, t) for s, e, t in load_words(job["words"])], job["segs"])
     o = lambda t: out_time(segs, t)
-    end = sum(b - a for a, b in segs)
+    end = o(segs[-1][1])
     add = lambda layer, a, b, style, text, name="": ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},{name},0,0,0,,{text}")
     drop = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
     if top:
@@ -226,7 +276,8 @@ def move_of(job):
 
 def grey(job):
     """Filters that make the picture black and white, with strong contrast and dark corners, during "bw"."""
-    o, on = lambda t: out_time(job["segs"], t), []
+    segs, on = play(job), []
+    o = lambda t: out_time(segs, t)
     end = o(job["segs"][-1][1])
     for a, b in job.get("bw", []):
         if o(b) > o(a):   # up to the end = the very last frame too, which can lie a hair after it
@@ -243,12 +294,12 @@ def sounds(job, first):
     """(ffmpeg inputs, filters) for the sfx and music, as [s0], [s1]... Both are [t, name, gain, length, offset]; the last three are optional.
     Length and offset are seconds of the sound itself; one that is longer than its file starts over."""
     rows = [(SFX_DIR + SFX[s[1]][0], *SFX[s[1]][1:], s) for s in job.get("sfx", [])] + [(MUSIC + s[1], 0, 1, s) for s in job.get("music", [])]
-    inputs, f = [], ""
+    inputs, f, segs = [], "", play(job)
     for k, (file, lead, vol, s) in enumerate(rows):
         gain, length, offset = [*s[2:], *(1, None, 0)[len(s) - 2:]]
         cut = f"aloop=loop=-1:size=2147483647,atrim={offset}:{offset + length:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(length - 0.04, 0):.3f}:d=0.04," if length else ""
         inputs += ["-i", file]
-        f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,{cut}aresample=48000,volume={vol * gain:.3f},adelay={round(out_time(job['segs'], s[0]) * 1000)}:all=1[s{k}];"
+        f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,{cut}aresample=48000,volume={vol * gain:.3f},adelay={round(out_time(segs, s[0]) * 1000)}:all=1[s{k}];"
     return inputs, f + "[voice]" + "".join(f"[s{k}]" for k in range(len(rows))) + f"amix=inputs={len(rows) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
 
 
@@ -269,9 +320,12 @@ def main(jobfile, out, sound_only=False):
     parts, f = job["segs"] + ([job["card"]] if "card" in job else []), ""
     hold, cam, top = job.get("hold", 0), job.get("cam"), bar_of(job)
     fonts = fonts_here() if job.get("font") else ""
+    fps = frame_rate(job["src"]) if job.get("speed") else None
     for i, (a, b) in enumerate(parts):
+        card = i >= len(job["segs"])
+        pace = lambda s, e: "" if card else paced(job, s, e, fps)
+        f += own_audio(job, i, a, b, card)
         if sound_only:
-            f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
             continue
         cut = splits(job, a, b) if i < len(job["segs"]) else [(a, b)]
         bits = [(f"{i}z{k}" if len(cut) > 1 else str(i), s, e, zoom_at(job, s) if i < len(job["segs"]) else 1, f"v{i}z{k}" if len(cut) > 1 else f"v{i}") for k, (s, e) in enumerate(cut)]
@@ -283,7 +337,7 @@ def main(jobfile, out, sound_only=False):
             gw = round((sh - gy) * 1080 / gh / 2) * 2
             for n, s, e, z, name in bits:
                 box = even(zoomed(cam, z)) if z > 1 else f"{w}:{h}:{x}:{y}"
-                f += (f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS,split[c{n}][g{n}];[c{n}]crop={box},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{n}];"
+                f += (f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{pace(s, e)},split[c{n}][g{n}];[c{n}]crop={box},{DEBLOCK},scale=1080:{ch}:flags=spline,unsharp=9:9:0.8:5:5:0,noise=alls=4:allf=t[cc{n}];"
                       f"[g{n}]crop={gw}:{sh - gy}:(iw-{gw})*{job.get('game_x', 0.5)}:{gy},scale=1080:{gh}:flags=lanczos[gg{n}];"
                       f"[cc{n}][gg{n}]vstack,pad=1080:1920:0:{top}:black,setsar=1[{name}];")
         keep = keep_of(job)
@@ -295,10 +349,9 @@ def main(jobfile, out, sound_only=False):
             for n, s, e, z, name in bits:
                 close = f"{whole},crop={even(zoomed([0, 0, 1080, keep], z))},scale=1080:{keep}:flags=lanczos" if z > 1 else whole or f",crop=1080:{keep}:0:0"
                 view = f"{close}{shift},pad=1080:1920:0:{top + down}:black" if i < len(job["segs"]) else ""
-                f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{view},setsar=1[{name}];"
+                f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{pace(s, e)}{view},setsar=1[{name}];"
         if len(bits) > 1:
             f += "".join(f"[{x[4]}]" for x in bits) + f"concat=n={len(bits)}:v=1:a=0[v{i}];"
-        f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
     n = range(len(parts))
     f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
     if not sound_only:

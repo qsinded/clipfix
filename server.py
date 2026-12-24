@@ -105,6 +105,13 @@ def check(job, original):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
     for w in job.get("bw", []):
         need(len(w) == 2 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "Black and white must end after it starts")
+    for w in job.get("speed", []):
+        need(len(w) == 3 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "A speed change must end after it starts")
+        need(0.1 <= w[2] <= 8, "A speed is between 0.1 (10 times slower) and 8 (8 times faster)")
+    fast = sorted(job.get("speed", []))
+    need(all(a[1] <= b[0] for a, b in zip(fast, fast[1:])), "Two speed changes cannot overlap. Move or shorten one first.")
+    need(all(0 <= n[0] < n[1] for n in job.get("notes", [])), "A story note must end after it starts")
+    need(all(0 <= g["start"] < g["end"] and g["at"] >= 0 for g in job.get("guests", [])), "A friend's camera must end after it starts")
     for t, name in job.get("flashes", []):
         need(name in pov_style.FLASH and t >= 0, f"Unknown flash: {name}")
     for m in job.get("marks", []):
@@ -126,7 +133,8 @@ def warnings(job, rules):
         out.append("The captions are very low. The title and buttons of Shorts or TikTok can cover them.")
     if job.get("no_bar"):
         out.append("Without the white bar, the creator’s name and #ad are not on the screen. Check that the campaign allows that.")
-    at = sorted(pov_style.out_time(job["segs"], f[0]) for f in job.get("flashes", []))
+    segs = pov_style.play(job)
+    at = sorted(pov_style.out_time(segs, f[0]) for f in job.get("flashes", []))
     if any(d - a < 1 for a, d in zip(at, at[3:])):
         out.append("More than 3 flashes in one second can cause seizures. Remove some.")
     for line in rules.splitlines():
@@ -254,11 +262,14 @@ def reversed_crop(text):
 def slice_segs(segs, start, end):
     """The parts of the source that play between two moments of the finished clip."""
     out, at = [], 0
-    for a, b in segs:
-        x, y = max(a, a + start - at), min(b, a + end - at)
-        if y > x:
+    for a, b, *r in segs:
+        r = r[0] if r else 1
+        x, y = max(a, a + (start - at) * r), min(b, a + (end - at) * r)
+        if y > x and out and out[-1][1] == x:   # only the speed changes here, it is not a cut
+            out[-1][1] = y
+        elif y > x:
             out.append([x, y])
-        at += b - a
+        at += (b - a) / r
     return out
 
 
@@ -266,8 +277,8 @@ def frame_job(job, t):
     """A tiny job around one moment, and where that moment is in it. Half a second of run-up lets the animations settle."""
     job = copy.deepcopy(job)
     job.pop("card", None)
-    segs = job["segs"]
-    t = min(max(t, 0), sum(b - a for a, b in segs) - 0.05)
+    segs = pov_style.play(job)
+    t = min(max(t, 0), pov_style.out_time(segs, segs[-1][1]) - 0.05)
     first = max(t - 0.5, 0)
     cut = slice_segs(segs, first, t + 0.3)   # past the moment, or a caption would already be fading out
     if job.get("big"):

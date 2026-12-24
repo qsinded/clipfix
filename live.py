@@ -9,7 +9,7 @@ from font_info import FONTS
 
 app = None   # the server module, set by it: files, checks and rendering
 MOST, MINUTES, TOGETHER = 60, 30, 3   # edits and minutes for one request; how many chats can work at the same time
-ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw"}
+ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw", "tempo": "speed"}
 logs, views, lock = {}, {}, threading.RLock()   # clip -> what was said and done (for the page and Claude's next turn), and its newest picture data
 runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that became a clip -> that clip
 
@@ -18,10 +18,12 @@ runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that b
 
 def to_src(segs, o, starts=False):
     at = 0
-    for a, b in segs:
-        if o < at + b - a or (o <= at + b - a and not starts):
-            return round(a + max(o - at, 0), 3)
-        at += b - a
+    for a, b, *r in segs:
+        r = r[0] if r else 1
+        long = (b - a) / r
+        if o < at + long or (o <= at + long and not starts):
+            return round(a + max(o - at, 0) * r, 3)
+        at += long
     return segs[-1][1]
 
 
@@ -50,7 +52,7 @@ def word_times(lines, a, z, heard):
 
 def apply(job, ids, q, heard=()):
     """Do one edit on the job and its ids. Returns (what happened, the moment to show). Raises ValueError with a reason Claude can act on."""
-    segs, kind = job["segs"], q["action"]
+    segs, kind = pov_style.play(job), q["action"]
     o = lambda t: pov_style.out_time(segs, t)
     total = o(segs[-1][1])
 
@@ -94,7 +96,7 @@ def apply(job, ids, q, heard=()):
         item = job[row].pop(i)
         ids[row].pop(i)
         a = cap_start(item) if row == "caps" else item[0]
-        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white"}[row]
+        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white", "speed": "speed change"}[row]
         return f"Deleted {name}", o(a)
 
     if kind == "caption":
@@ -165,6 +167,16 @@ def apply(job, ids, q, heard=()):
         put("bw", [a, b])
         return "Black and white", o(a)
 
+    if kind == "tempo":
+        if old:
+            q = {"start": o(old[0]), "end": o(old[1]), "amount": old[2], **q}
+        a, b = span()
+        r = round(q.get("amount") or 0.3333, 4)
+        need(0.1 <= r <= 8 and r != 1, "amount is a speed between 0.1 and 8, and not 1. To go back to normal speed, delete the item")
+        need(all(b <= s[0] or a >= s[1] for s in job.get("speed", []) if s is not old), "Two speed changes cannot overlap. Change or delete the other one first.")
+        put("speed", [a, b, r])
+        return pace(r).capitalize(), o(a)
+
     if kind == "level":
         need(isinstance(q.get("amount"), (int, float)) and 0 <= q["amount"] <= 1, "amount is between 0 (silent) and 1 (normal)")
         job.pop("voice", None)
@@ -199,7 +211,7 @@ def apply(job, ids, q, heard=()):
         new = [s for s in app.slice_segs(segs, 0, a) + app.slice_segs(segs, b, total) if s[1] - s[0] >= 0.05]
         gone = lambda x, y=None: a - 0.001 <= o(x) < b and (y is None or o(y) <= b + 0.001)
         keep = {"caps": lambda c: not gone(cap_start(c), c["end"]), "sfx": lambda s: not gone(s[0]), "flashes": lambda f: not gone(f[0]),
-                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1])}
+                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1]), "speed": lambda w: not gone(w[0], w[1])}
         guests = []
         for g in job.get("guests", []):
             if o(g["end"]) <= a or o(g["start"]) >= b:
@@ -264,6 +276,10 @@ def apply(job, ids, q, heard=()):
     raise ValueError("Unknown action")
 
 
+def pace(r):
+    return f"{1 / r:.3g} times slower" if r < 1 else f"{r:.3g} times faster"
+
+
 def cap_start(c):
     return min(l[2][0] for l in c["lines"])
 
@@ -274,8 +290,9 @@ def cap_text(c):
 
 def describe(job, ids):
     """The timeline as text, in seconds of the finished clip."""
-    o = lambda t: pov_style.out_time(job["segs"], t)
-    total = o(job["segs"][-1][1])
+    segs = pov_style.play(job)
+    o = lambda t: pov_style.out_time(segs, t)
+    total = o(segs[-1][1])
     out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}. Captions at: {job.get('cap_y') or 'the place of the template'}.",
            f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']}){' - turned OFF' if job.get('no_bar') else ''}"]
     if job.get("cam"):
@@ -288,6 +305,7 @@ def describe(job, ids):
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
     out += [f"{i} grey (black and white) {o(w[0]):.2f}-{o(w[1]):.2f}" for i, w in zip(ids["bw"], job.get("bw", []))]
+    out += [f"{i} tempo {o(w[0]):.2f}-{o(w[1]):.2f}: {pace(w[2])}" for i, w in zip(ids["speed"], job.get("speed", []))]
     out += [f"{i} flash {o(f[0]):.2f}: {f[1]}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
     out += [f"{i} arrow (red circle) {o(m[0]):.2f}-{o(m[1]):.2f}, at x {m[2]}, y {m[3]}" for i, m in zip(ids["marks"], job.get("marks", []))]
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
@@ -310,6 +328,7 @@ sound: start, name, amount (volume, 1 = normal)
 big: start, end (the camera grows)
 zoom: start, end, amount (1.05-1.6, a punch-in on the camera)
 flash: start, name (white or red)
+tempo: start, end, amount (speed of the video there: 0.33 = 3 times slower, 2 = twice as fast; start and end are the part as it plays now, and everything after it moves). Under 0.8 s of footage is enough for slow motion
 grey: start, end (the picture turns black and white there; captions keep their colour)
 music: start, end, name, amount (0.3 = under a voice). A song longer than its file starts over
 arrow: start, end, x, y (a red circle at that place on the 1080x1920 screen with an arrow tapping it)
@@ -354,8 +373,9 @@ def shrink(jpeg, wide):
 
 
 def sheet(job, path, times):
-    total = pov_style.out_time(job["segs"], job["segs"][-1][1])
-    return frames(os.path.join(os.path.dirname(path), job["src"]), [to_src(job["segs"], min(max(t, 0), total - 0.1), True) for t in times])
+    segs = pov_style.play(job)
+    total = pov_style.out_time(segs, segs[-1][1])
+    return frames(os.path.join(os.path.dirname(path), job["src"]), [to_src(segs, min(max(t, 0), total - 0.1), True) for t in times])
 
 
 def frames(src, times):
@@ -646,7 +666,8 @@ def recent(clip, look):
 def about(me):
     """What Claude needs to know about the clip of this chat."""
     job, style = me["job"], app.STYLES[me["job"]["look"]]
-    o = lambda t: pov_style.out_time(job["segs"], t)
+    segs = pov_style.play(job)
+    o = lambda t: pov_style.out_time(segs, t)
     said = [(o(s), w) for s, _, w in me["heard"] if any(a <= s < b for a, b in job["segs"])]
     return "\n\n".join([
         f"Timeline now:\n{describe(job, me['ids'])}",
