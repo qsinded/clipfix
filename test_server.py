@@ -1,4 +1,4 @@
-import base64, copy, http.client, json, os, re, subprocess, tempfile, threading, unittest
+import base64, copy, http.client, json, os, re, shutil, subprocess, sys, tempfile, threading, time, unittest, urllib.request
 from unittest import mock
 
 import server
@@ -93,6 +93,35 @@ class Rules(unittest.TestCase):
             for q in ({"key": "seam", "changes": {"zoom": 1.3}}, {"key": "gone", "changes": {"zoom": 1.3}}, {"key": "mine", "changes": {"zoom": 9}}):
                 with self.assertRaises(ValueError):
                     server.save_style(q)
+
+    def test_an_updated_app_starts_its_new_version_when_the_window_opens(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            app, data = os.path.join(tmp, "app"), os.path.join(tmp, "data")
+            shutil.copytree(server.HERE, app, ignore=shutil.ignore_patterns(".git", "build", "dist", "__pycache__"))
+            open(os.path.join(app, "packed"), "w").close()
+            os.makedirs(os.path.join(tmp, "tools", "own"))
+            os.makedirs(os.path.join(data, "tools"))
+            open(os.path.join(data, "tools", "yt-dlp.exe"), "w").close()
+            with open(os.path.join(data, "settings.json"), "w") as f:
+                json.dump({"clips": os.path.join(tmp, "clips")}, f)
+            first = subprocess.Popen([sys.executable, os.path.join(app, "server.py"), "--parent", str(os.getpid())], env={**os.environ, "CLIP_FIXER_DATA": data}, stderr=subprocess.DEVNULL)
+            port = lambda: open(os.path.join(data, "port")).read()
+            try:
+                for _ in range(200):
+                    if os.path.exists(os.path.join(data, "port")):
+                        break
+                    time.sleep(0.1)
+                old = port()
+                look = lambda: urllib.request.urlopen(f"http://127.0.0.1:{old}/", timeout=40).geturl()
+                self.assertEqual(look(), f"http://127.0.0.1:{old}/")   # nothing changed: nothing happens
+                with open(os.path.join(app, "live.py"), "a") as f:
+                    f.write("\n# newer\n")
+                new = look()
+                self.assertEqual(new, f"http://127.0.0.1:{port()}/")
+                self.assertNotEqual(port(), old)
+                self.assertEqual(urllib.request.urlopen(new).geturl(), new)   # and it stays there
+            finally:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(first.pid)], capture_output=True)
 
     def test_a_spoken_note_is_written_with_spaces(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,6 +1,6 @@
 """Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
 Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
-import array, base64, copy, json, math, mimetypes, os, re, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+import array, base64, copy, glob, json, math, mimetypes, os, re, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -503,6 +503,8 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, at, q, post):
         if not post:
             if at == "/":
+                if now := updated():
+                    return self.reply(b"", 302, "text/html", Location=now)
                 return self.file(os.path.join(HERE, "index.html"))
             if at == "/api/clips":
                 return self.reply(clips())
@@ -629,6 +631,35 @@ def set_root(folder):
         raise ValueError(f"This folder cannot be used: {e.strerror}")
     config.save(clips=folder)
     ROOT = folder
+
+
+def code():
+    """When each file of the program was last changed."""
+    return {f: os.path.getmtime(f) for d in (HERE, SKILL) for f in glob.glob(os.path.join(glob.escape(d), "*.py"))}
+
+
+CODE, newer, newer_lock = code(), None, threading.Lock()   # newer: the address of the version that took over
+
+
+def updated():
+    """The page is read from the disk each time but this program is not. If it was updated since it started (a window that is closed and opened again
+    quickly keeps it running), start the new version and give its address. This one stays for windows that are still open; it stops with Clip Fixer.exe."""
+    global newer
+    with newer_lock:
+        busy = live.runs or render["state"] == "running" or moments.doing["state"] == "running"
+        if newer or busy or "--parent" not in sys.argv or code() == CODE:
+            return newer
+        port = os.path.join(config.DATA, "port")
+        read = lambda: open(port).read() if os.path.exists(port) else ""
+        was, app = read(), subprocess.Popen([sys.executable, *sys.argv], stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+        for _ in range(300):
+            if read() != was:
+                newer = f"http://127.0.0.1:{read()}/"
+                break
+            if app.poll() is not None:   # it cannot start: go on with this one
+                break
+            time.sleep(0.1)
+        return newer
 
 
 def make(port):
