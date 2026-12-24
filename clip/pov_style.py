@@ -13,6 +13,7 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"). Flashes: "flashes": [[t, "white"], [t, "red"]].
+Black and white: "bw": [[start, end]] takes the colour out of the picture there; bar, captions and flashes keep theirs.
 Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point of the screen, with an arrow tapping towards it.
 "voice": loudness of the video's own sound under the effects and music (1 = normal, 0.15 = a whisper).
 "vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
@@ -223,6 +224,17 @@ def move_of(job):
     return 0 if job.get("cam") else round(min(max(job.get("vid_y", 0), 200 - keep), 1720 - top) / 2) * 2
 
 
+def grey(job):
+    """Filters that make the picture black and white, with strong contrast and dark corners, during "bw"."""
+    o, on = lambda t: out_time(job["segs"], t), []
+    end = o(job["segs"][-1][1])
+    for a, b in job.get("bw", []):
+        if o(b) > o(a):   # up to the end = the very last frame too, which can lie a hair after it
+            on.append(f"gte(t,{o(a):.3f})" + ("" if o(b) >= end and "card" not in job else f"*lt(t,{o(b):.3f})"))
+    when = f":enable='{'+'.join(on)}'"
+    return f"hue=s=0{when},eq=contrast=1.3:brightness=-0.03{when},vignette=PI/4.4{when}," if on else ""
+
+
 def own_sound(job):
     return f",volume={job['voice']}" if "voice" in job else ""
 
@@ -290,7 +302,7 @@ def main(jobfile, out, sound_only=False):
     n = range(len(parts))
     f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
     if not sound_only:
-        f += f"[cv]tpad=stop_mode=clone:stop_duration={hold},ass={ass}{fonts},format=yuv420p[v];"
+        f += f"[cv]{grey(job)}tpad=stop_mode=clone:stop_duration={hold},ass={ass}{fonts},format=yuv420p[v];"
     f += f"[ca]loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)},apad=pad_dur={hold}[voice];"
     files, mix = sounds(job, 2 if sound_only else 1)   # sound_only: input 1 is the finished video
     f += mix

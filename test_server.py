@@ -80,7 +80,9 @@ class Rules(unittest.TestCase):
         self.assertTrue(any("very low" in w for w in server.warnings(job(caps=moved(1600)), "")))
         for y in (-1, 1921, "960", None, True, float("nan")):
             self.bad(caps=moved(y))
-        server.check(job(vid_y=-300), job())
+        server.check(job(vid_y=-300, bw=[[12, 20]]), job())
+        for w in ([12, 12], [-1, 5], [1], [1, "2"]):
+            self.bad(bw=[w])
         for y in (-1921, 1921, "0", None, True, float("nan")):
             self.bad(vid_y=y)
         self.assertTrue(any("seizures" in w for w in server.warnings(job(flashes=[[11 + n / 5, "white"] for n in range(4)]), "")))

@@ -105,6 +105,13 @@ class Styles(unittest.TestCase):
             rows = [l.split(",", 9) for l in build(self.job(look=look, cap_y=900, caps=copy.deepcopy(caps))).splitlines() if l.startswith("Dialogue: 3,")]
             self.assertEqual({r[4]: float(r[9].split("pos(540,")[1].split(")")[0]) for r in rows}, {"0": 900, "1": 500})
 
+    def test_black_and_white_follows_the_cuts(self):
+        j = {"segs": [[0, 4], [10, 20]]}
+        self.assertEqual(pov_style.grey(j), "")
+        self.assertIn("'gte(t,2.000)*lt(t,6.000)'", pov_style.grey({**j, "bw": [[2, 12]]}))
+        self.assertIn("'gte(t,6.000)'", pov_style.grey({**j, "bw": [[12, 20]]}))
+        self.assertEqual(pov_style.grey({**j, "bw": [[5, 9]]}), "")   # all of it was cut out
+
     def test_a_picture_on_black_is_not_cut_by_the_bar(self):
         with mock.patch.object(pov_style, "PICTURED", {"show"}):
             self.assertEqual([pov_style.keep_of(j) for j in ({}, {"look": "show"}, {"look": "show", "keep": 1680}, {"no_bar": True})], [1390, 1920, 1680, 1920])

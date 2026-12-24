@@ -97,8 +97,11 @@ class Edits(unittest.TestCase):
         self.assertEqual((self.job["marks"], self.job["music"], self.job["voice"], self.job["no_bar"]), ([[19, 32, 300, 800]], [[32, "song.mp3", 0.5, 8, 0]], 0.15, True))
         for text in ("arrow (red circle) 9.00-12.00", "song.mp3, volume 0.5", "15%", "turned OFF"):
             self.assertIn(text, live.describe(self.job, self.ids))
+        self.do("grey", start=9, end=12)
+        self.do("grey", id=self.ids["bw"][0], end=12.4)
+        self.assertIn("grey (black and white) 9.00-12.40", live.describe(self.job, self.ids))
         self.do("trim", start=8.5, end=12.5)   # the circle was inside; music that began there plays on
-        self.assertEqual((self.job["marks"], len(self.job["music"])), ([], 1))
+        self.assertEqual((self.job["marks"], self.job["bw"], len(self.job["music"])), ([], [], 1))
         self.do("level", amount=1)
         self.do("bar", on=True)
         self.assertFalse({"voice", "no_bar"} & set(self.job))

@@ -22,7 +22,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, flashes, fonts_here, load_styles, marks, out_time, own_sound, sounds, splits, ts, zoom_at, zoomed
+from pov_style import BAR, DEBLOCK, align, bar_of, flashes, grey, fonts_here, load_styles, marks, out_time, own_sound, sounds, splits, ts, zoom_at, zoomed
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -193,7 +193,7 @@ def main(jobfile, out):
         on = "+".join(f"between(t,{a:.3f},{b - 0.017:.3f})" for _, a, b, _ in spots)
         f += f"[{last}][f{k}]overlay=450:'{ys}':eval=frame:enable='gt({on},0)'[p{k}];"
         last, n = f"p{k}", n + 1
-    f += f"[{last}]ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
+    f += f"[{last}]{grey(job)}ass={ass}:fontsdir=fonts_tmp,format=yuv420p[v];"
     for i, (a, b) in enumerate(job["segs"]):
         f += f"[0:a:0]atrim={a}:{b},asetpts=PTS-STARTPTS,afade=t=in:d=0.04,afade=t=out:st={b - a - 0.05:.3f}:d=0.05[a{i}];"
     f += "".join(f"[a{i}]" for i in range(len(job["segs"]))) + f"concat=n={len(job['segs'])}:v=0:a=1,loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000{own_sound(job)}[voice];"

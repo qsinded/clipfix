@@ -103,6 +103,8 @@ def check(job, original):
     need(job.get("no_bar") in (None, True), "The white bar is on or off")
     for a, b, z in job.get("zooms", []):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
+    for w in job.get("bw", []):
+        need(len(w) == 2 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "Black and white must end after it starts")
     for t, name in job.get("flashes", []):
         need(name in pov_style.FLASH and t >= 0, f"Unknown flash: {name}")
     for m in job.get("marks", []):

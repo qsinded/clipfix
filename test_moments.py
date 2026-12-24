@@ -71,16 +71,15 @@ class Pure(unittest.TestCase):
         words = [(i * 0.3, i * 0.3 + 0.2, w) for i, w in enumerate("What's for dinner? one two three four five six seven".split())] + [(9, 9.2, "Oh")]
         self.assertEqual(moments.phrases(words), ["What's for dinner?", "one two three four five six", "seven", "Oh"])
 
-    def test_a_turn_slows_the_picture_and_takes_the_colour(self):
+    def test_a_turn_slows_the_picture_and_leaves_the_colour_to_the_job(self):
         with tempfile.TemporaryDirectory() as tmp:
             clip, run = os.path.join(tmp, "a.mp4"), subprocess.run
             run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=1080x1680:r=24:d=4", "-f", "lavfi", "-i", "sine=d=4", "-pix_fmt", "yuv420p", "-preset", "ultrafast", clip], check=True)
-            moments.turn(clip, 1, 1.5, 3, 1350)
+            moments.turn(clip, 1, 1.5, 3)
             self.assertAlmostEqual(float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", clip], capture_output=True, text=True).stdout), 5, delta=0.15)
             pixel = lambda t: list(run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", clip, "-frames:v", "1", "-vf", "crop=2:2:540:600,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout)
-            before, after = pixel(2.2), pixel(3)
-            self.assertGreater(before[0] - before[2], 150)
-            self.assertLess(max(after) - min(after), 12)
+            for t in (2.2, 3):
+                self.assertGreater(pixel(t)[0] - pixel(t)[2], 150)
 
     def test_a_picture_template_keeps_its_hook_on_the_picture(self):
         keys = {k: ["Arial", 66, "101010", 0] for k in server.pov_style.KEYS}

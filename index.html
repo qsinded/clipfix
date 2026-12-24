@@ -35,7 +35,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
 #snd,#mus{max-width:150px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-#tl{position:relative;height:224px;margin-left:86px;touch-action:none;user-select:none}
+#tl{position:relative;height:252px;margin-left:86px;touch-action:none;user-select:none}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -96,7 +96,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <button id="addcap">Add caption</button>
     <select id="snd" aria-label="Sound"></select><button id="addsfx">Add sound</button>
     <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
-    <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
+    <button id="addbig">Add big camera</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
     <span id="picked" class="push"></span>
     <button id="split" title="Cut the selected sound or song in two at the yellow line (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
@@ -430,6 +430,15 @@ function side(file, at, keep) {   // friends' cameras and round faces: a second 
 }
 function fit([x, y, w, h], W, H) { const [a, b] = w * H / W <= h ? [w, w * H / W] : [h * W / H, h]; return [x + (w - a) / 2, y + (h - b) / 2, a, b] }
 const pic = (v, box, ...to) => v.readyState > 1 && ctx.drawImage(v, ...box, ...to)
+let corners
+function grey() {   // like grey() in the renderer
+  ctx.save(); ctx.filter = 'grayscale(1) contrast(1.3) brightness(.95)'; ctx.drawImage($('cv'), 0, 0); ctx.restore()
+  if (!corners) {
+    const far = Math.hypot(540, 960); corners = ctx.createRadialGradient(540, 960, 0, 540, 960, far)
+    for (let i = 0; i <= 10; i++) corners.addColorStop(i / 10, `rgba(0,0,0,${1 - Math.cos(Math.PI / 4.4 * i / 10) ** 4})`)
+  }
+  ctx.fillStyle = corners; ctx.fillRect(0, 0, 1080, 1920)
+}
 function paint() {
   requestAnimationFrame(paint)
   if (!seen) return
@@ -461,6 +470,7 @@ function paint() {
       }
     }
   }
+  if (job.bw?.some(inside)) grey()
   drawSubs(o)
   $('head').style.left = o / total() * 100 + '%'
   const time = `${fmt(o)} / ${fmt(total())}`
@@ -521,7 +531,7 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], music: ['Music', 80], big: ['Big camera', 108], zooms: ['Zooms', 136], flashes: ['Flashes', 164], marks: ['Circles', 192]}
+const ROWS = {caps: ['Captions', 24], sfx: ['Sounds', 52], music: ['Music', 80], big: ['Big camera', 108], zooms: ['Zooms', 136], flashes: ['Flashes', 164], marks: ['Circles', 192], bw: ['Black/white', 220]}
 function items() {
   return [
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
@@ -530,6 +540,7 @@ function items() {
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1], colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
     ...(job.marks || []).map((m, i) => ({row: 'marks', i, a: m[0], z: m[1], name: 'circle', colour: '#c2141b'})),
+    ...(job.bw || []).map((b, i) => ({row: 'bw', i, a: b[0], z: b[1], name: 'black and white', colour: 'linear-gradient(90deg,#111,#666)'})),
   ]
 }
 function draw() {
@@ -549,7 +560,7 @@ function draw() {
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
     e.setAttribute('aria-label', `${it.name}, ${lane[0]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (z) e.append(el('i', '', {}))
-    if (it.end) e.append(el('i', 'from', {}))
+    if (it.end || it.row == 'bw') e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) } }
     e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
@@ -663,6 +674,7 @@ function move(it, d, edge) {   // d in seconds of the finished clip
     return
   }
   if (!it.z) { job[it.row][it.i][0] = Math.min(put(it.a), round(toSrc(T - .1))); return }
+  if (edge == 'from') { job[it.row][it.i][0] = Math.max(Math.min(put(it.a), round(it.z - .2)), 0); return }
   if (edge) {
     const min = it.row == 'caps' ? Math.max(...job.caps[it.i].lines.flatMap(l => l[2])) + .1 : it.a + .2, z = round(Math.max(put(it.z), min))
     if (it.row == 'caps') job.caps[it.i].end = z; else job[it.row][it.i][1] = z
@@ -740,6 +752,7 @@ $('musfile').onchange = async () => {
 $('addbig').onclick = () => edit(() => { const a = round(toSrc(now())); (job.big ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total())))]); sel = {row: 'big', i: job.big.length - 1} })
 $('font').onchange = () => edit(() => { $('font').value ? job.font = $('font').value : delete job.font })
 $('addzoom').onclick = () => edit(() => { const a = round(toSrc(now())); (job.zooms ||= []).push([a, round(toSrc(Math.min(toOut(a) + 1, total()))), setup.styles[$('look').value].zoom || 1.2]); sel = {row: 'zooms', i: job.zooms.length - 1} })
+$('addbw').onclick = () => edit(() => { (job.bw ||= []).push([round(toSrc(Math.min(now(), total() - .5))), job.segs.at(-1)[1]]); sel = {row: 'bw', i: job.bw.length - 1} })
 $('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
 $('addmark').onclick = () => edit(() => { const a = round(toSrc(now())); (job.marks ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), 975, 900]); sel = {row: 'marks', i: job.marks.length - 1} })
 $('addcap').onclick = () => edit(() => {

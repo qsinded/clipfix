@@ -9,7 +9,7 @@ from font_info import FONTS
 
 app = None   # the server module, set by it: files, checks and rendering
 MOST, MINUTES, TOGETHER = 60, 30, 3   # edits and minutes for one request; how many chats can work at the same time
-ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks"}
+ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash": "flashes", "music": "music", "arrow": "marks", "grey": "bw"}
 logs, views, lock = {}, {}, threading.RLock()   # clip -> what was said and done (for the page and Claude's next turn), and its newest picture data
 runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that became a clip -> that clip
 
@@ -94,7 +94,7 @@ def apply(job, ids, q, heard=()):
         item = job[row].pop(i)
         ids[row].pop(i)
         a = cap_start(item) if row == "caps" else item[0]
-        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle"}[row]
+        name = f"caption “{cap_text(item)}”" if row == "caps" else item[1] + " sound" if row == "sfx" else {"big": "big camera", "zooms": "zoom", "flashes": "flash", "music": "music", "marks": "circle", "bw": "black and white"}[row]
         return f"Deleted {name}", o(a)
 
     if kind == "caption":
@@ -158,6 +158,13 @@ def apply(job, ids, q, heard=()):
         put("marks", [a, b, x, y])
         return "Circle with an arrow", o(a)
 
+    if kind == "grey":
+        if old:
+            q = {"start": o(old[0]), "end": o(old[1]), **q}
+        a, b = span()
+        put("bw", [a, b])
+        return "Black and white", o(a)
+
     if kind == "level":
         need(isinstance(q.get("amount"), (int, float)) and 0 <= q["amount"] <= 1, "amount is between 0 (silent) and 1 (normal)")
         job.pop("voice", None)
@@ -192,7 +199,7 @@ def apply(job, ids, q, heard=()):
         new = [s for s in app.slice_segs(segs, 0, a) + app.slice_segs(segs, b, total) if s[1] - s[0] >= 0.05]
         gone = lambda x, y=None: a - 0.001 <= o(x) < b and (y is None or o(y) <= b + 0.001)
         keep = {"caps": lambda c: not gone(cap_start(c), c["end"]), "sfx": lambda s: not gone(s[0]), "flashes": lambda f: not gone(f[0]),
-                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1])}
+                "zooms": lambda z: not gone(z[0], z[1]), "big": lambda w: not gone(w[0], w[1] if len(w) > 1 else segs[-1][1]), "marks": lambda m: not gone(m[0], m[1]), "bw": lambda w: not gone(w[0], w[1])}
         guests = []
         for g in job.get("guests", []):
             if o(g["end"]) <= a or o(g["start"]) >= b:
@@ -280,6 +287,7 @@ def describe(job, ids):
     out += [f"{i} sound {o(s[0]):.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}" for i, s in zip(ids["sfx"], job.get("sfx", []))]
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
+    out += [f"{i} grey (black and white) {o(w[0]):.2f}-{o(w[1]):.2f}" for i, w in zip(ids["bw"], job.get("bw", []))]
     out += [f"{i} flash {o(f[0]):.2f}: {f[1]}" for i, f in zip(ids["flashes"], job.get("flashes", []))]
     out += [f"{i} arrow (red circle) {o(m[0]):.2f}-{o(m[1]):.2f}, at x {m[2]}, y {m[3]}" for i, m in zip(ids["marks"], job.get("marks", []))]
     out.append(f"The video's own sound plays at {job.get('voice', 1) * 100:.0f}%")
@@ -302,6 +310,7 @@ sound: start, name, amount (volume, 1 = normal)
 big: start, end (the camera grows)
 zoom: start, end, amount (1.05-1.6, a punch-in on the camera)
 flash: start, name (white or red)
+grey: start, end (the picture turns black and white there; captions keep their colour)
 music: start, end, name, amount (0.3 = under a voice). A song longer than its file starts over
 arrow: start, end, x, y (a red circle at that place on the 1080x1920 screen with an arrow tapping it)
 level: amount (loudness of the video's own sound, 0-1)
