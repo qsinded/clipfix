@@ -265,6 +265,14 @@ def wave(video, a, b):
     return {"from": a, "rate": 50, "peaks": [round(100 * t / most) for t in tops]}
 
 
+def strip(video, a, b, n):
+    """n small pictures from a to b as one JPEG, 20 in a row, each 86x48."""
+    quick = ["-skip_frame", "nokey"] if b - a > 300 else []   # shortcut: in a long video each picture is the nearest full one, up to some seconds off
+    return subprocess.run(["ffmpeg", "-v", "error", *quick, "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", video, "-an", "-vf",
+                           f"fps={n / (b - a):.6f}:round=down,scale=86:48:force_original_aspect_ratio=increase:flags=fast_bilinear,crop=86:48,tile=20x{math.ceil(n / 20)}",
+                           "-frames:v", "1", "-q:v", "5", "-c:v", "mjpeg", "-f", "image2pipe", "-"], capture_output=True, check=True).stdout
+
+
 def reversed_crop(text):
     w, h, x, y = text.removeprefix("crop=").split(":")
     return x, y, w, h
@@ -334,7 +342,7 @@ def start_render(job, path):
 
     def work():
         try:
-            run(job, path, "render", out)
+            run({**job, "segs": slice_segs(job["segs"], 0, math.inf)}, path, "render", out)   # pieces that touch are one: no dip in the sound there
             render.update(state="done", took=round(time.time() - render["started"]))
         except Exception as e:
             render.update(state="failed", error=str(e))
@@ -480,6 +488,11 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 <= a < b <= a + 7200:
                 raise ValueError("That part is too long to draw")
             return self.reply(wave(os.path.join(os.path.dirname(path), read(path)["src"]), a, b))
+        if not post and at == "/api/strip":
+            a, b, n = float(q["from"]), float(q["to"]), int(q["n"])
+            if not (0 <= a < b <= a + 7200 and 1 <= n <= 400):
+                raise ValueError("That part is too long to draw")
+            return self.reply(strip(os.path.join(os.path.dirname(path), read(path)["src"]), a, b, n), kind="image/jpeg")
         if not post and at == "/media":
             video = os.path.join(os.path.dirname(path), q.get("file", ""))
             return self.file(video) if q.get("file") in files(read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)

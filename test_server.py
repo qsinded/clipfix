@@ -131,6 +131,24 @@ class Frames(unittest.TestCase):
             self.assertGreater(min(w["peaks"][30:]), 90)
             self.assertEqual(server.wave(tmp + "/b.mkv", 0, 1)["peaks"], [])   # a video without sound
 
+    def test_the_film_strip_has_a_picture_for_every_moment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server.subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:d=2:r=30[a];color=blue:s=160x90:d=2:r=30[b];[a][b]concat", f"{tmp}/a.mp4"], check=True)
+            jpg = server.strip(tmp + "/a.mp4", 1, 4, 24)   # 8 a second: one second red, then two seconds blue
+            raw = server.subprocess.run(["ffmpeg", "-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], input=jpg, capture_output=True, check=True).stdout
+            wide, high = 20 * 86, 2 * 48
+            self.assertEqual(len(raw), wide * high * 3)
+            at = lambda k: raw[((k // 20 * 48 + 24) * wide + k % 20 * 86 + 43) * 3:][:3]
+            self.assertEqual("".join("r" if at(k)[0] > at(k)[2] else "b" for k in range(24)), "r" * 8 + "b" * 16)
+
+    def test_a_split_without_a_gap_is_not_a_cut_in_the_finished_video(self):
+        got, done = [], threading.Event()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(server, "run", lambda job, *a: (got.append(job["segs"]), done.set())):
+            server.start_render(job(segs=[[10, 12], [12, 20], [30, 40]]), os.path.join(tmp, "work", "x.json"))
+            done.wait(5)
+            with server.render_lock:
+                self.assertEqual(got, [[[10, 20], [30, 40]]])
+
     def test_slice_crosses_a_cut(self):
         self.assertEqual(server.slice_segs([[10, 20], [30, 40]], 9.5, 10.5), [[19.5, 20], [30, 30.5]])
 

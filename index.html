@@ -36,7 +36,7 @@ pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;ma
 #snd,#mus{max-width:150px}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
 #tl{position:relative;margin-left:86px;touch-action:none;user-select:none}
-.wave{position:absolute;left:0;width:100%;height:40px;padding:0;border:1px solid transparent;border-radius:4px;background:none}.wave canvas{display:block;width:100%;height:100%}.wave.sel{border-color:var(--go)}.it.tall{height:38px;line-height:14px;text-shadow:0 0 3px #000}
+.wave{position:absolute;left:0;width:100%;height:40px;padding:0;border:1px solid transparent;border-radius:4px;background:none}.wave canvas{display:block;width:100%;height:100%}.wave.sel{border-color:var(--go)}.film{position:absolute;left:0;width:100%;height:40px;border-radius:4px}.it.tall{height:38px;line-height:14px;text-shadow:0 0 3px #000}
 .lab{position:absolute;left:-86px;color:var(--dim);font-size:14px}
 .track{position:absolute;left:0;right:0;background:#17191e;border-radius:4px}
 .it{position:absolute;height:24px;border-radius:4px;overflow:hidden;white-space:nowrap;font-size:13px;line-height:22px;padding:0 6px;cursor:grab;color:#fff;border:1px solid #0006;text-align:left}
@@ -99,7 +99,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <select id="mus" aria-label="Music"></select><button id="addmus">Add music</button><input type="file" id="musfile" accept="audio/*,video/*" aria-label="Music file" hidden>
     <button id="addvol" title="Make a part of the video’s own sound louder, quieter or silent, from the yellow line. To change all of it, click the wave.">Add volume change</button><button id="addbig">Add big camera</button><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button>
     <span id="picked" class="push"></span>
-    <button id="split" title="Cut the selected sound or song in two at the yellow line (S key)">Split</button>
+    <button id="split" title="Cut the video in two at the yellow line, or the selected sound or song (S key)">Split</button>
     <button id="del" title="Delete or Backspace key">Delete</button>
   </div>
   <div id="tl"></div>
@@ -171,10 +171,10 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Space</kbd></dt><dd>Play or pause</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Step 0.1 seconds. With <kbd>Shift</kbd>, 1 second.</dd>
     <dt><kbd>Tab</kbd></dt><dd>Go to the next button or timeline item</dd>
-    <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends.</dd>
+    <dt><kbd>←</kbd> <kbd>→</kbd> on an item</dt><dd>Move it. With <kbd>Shift</kbd>, change where it ends. On a piece of video: change where it starts.</dd>
     <dt><kbd>Enter</kbd> on an item</dt><dd>Select it, to change its volume, zoom, speed or color</dd>
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
-    <dt><kbd>S</kbd></dt><dd>Split the selected sound or song at the yellow line</dd>
+    <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound or song</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
     <dt><kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Make everything bigger / smaller</dd>
@@ -525,7 +525,8 @@ function follow(o) {
   held = o
   pace(video.currentTime)
   if (video.currentTime >= job.segs[seg][1] - .01 || video.ended) {
-    if (seg + 1 < job.segs.length) { seg++; held = toOutIn(seg, job.segs[seg][0]); video.currentTime = job.segs[seg][0]; if (video.paused) video.play() }
+    if (job.segs[seg + 1]?.[0] - job.segs[seg][1] < .01) seg++   // split, but nothing is cut out: just play on
+    else if (seg + 1 < job.segs.length) { seg++; held = toOutIn(seg, job.segs[seg][0]); video.currentTime = job.segs[seg][0]; if (video.paused) video.play() }
     else { pause(); held = total() - .02 }
   }
 }
@@ -557,6 +558,59 @@ function drawWave() {   // as loud as it will play: the middle half of the row i
     g.fillStyle = v ? '#8fb8d8' : '#5a5f69'; g.fillRect(x, (H - h) / 2, 1, h)
   }
 }
+
+// ---- the video itself: small pictures of the footage, and the pieces of it that play
+let film = {}   // {key, from, rate, n, img}
+function loadFilm() {
+  const a = job.segs[0][0], b = job.segs.at(-1)[1], key = `${clip}|${job.src}|${a}|${b}`, n = Math.min(Math.ceil((b - a) * 2), 400), img = new Image()
+  if (film.key == key) return
+  film = {...(film.clip == clip && film), key, clip}   // the old pictures stay until the new ones are there
+  img.onload = () => { if (film.key == key) { film = {key, clip, from: a, rate: n / (b - a), n, img}; drawFilm() } }
+  img.src = `/api/strip?clip=${encodeURIComponent(clip)}&from=${a}&to=${b}&n=${n}`
+}
+function drawFilm() {
+  const cv = document.querySelector('.film'), {from, rate, n, img} = film
+  if (!cv || !img) return
+  const W = cv.width = Math.max(cv.clientWidth, 100), g = cv.getContext('2d'), T = total(); cv.height = 40
+  for (const [a, b] of job.segs) for (let x = toOut(a) / T * W, z = toOut(b) / T * W; x < z; x += 72) {
+    const w = Math.min(72, z - x), i = Math.min(Math.max(Math.floor((toSrc((x + w / 2) / W * T) - from) * rate), 0), n - 1)
+    g.drawImage(img, i % 20 * 86, Math.floor(i / 20) * 48, 86 * w / 72, 48, x, 0, w, 40)
+  }
+}
+const meets = (a, z, segs) => segs.some(([x, y]) => Math.min(y, z) - Math.max(x, a) > .02)
+function recut(next) {   // other pieces of the video. What sits on footage that is gone goes too; what ran to the end of the clip still does
+  const old = job.segs, first = old[0][0], last = old.at(-1)[1], begin = next[0][0], end = next.at(-1)[1]
+  const has = (t, segs) => segs.some(([a, b]) => t >= a - .001 && t <= b + .001), stays = t => !has(t, old) || has(t, next), kept = (a, z) => !meets(a, z, old) || meets(a, z, next)
+  const later = z => z >= last - .01 ? Math.max(z, end) : z, sooner = (a, z) => a <= first + .01 && z >= last - .01 ? Math.min(a, begin) : a
+  if (job.guests) job.guests = job.guests.flatMap(g => {   // a friend's camera is cut at the same places, so it stays in step
+    const runs = next.reduce((r, [a, b]) => (r.at(-1)?.[1] == a ? r.at(-1)[1] = b : r.push([a, b]), r), []).filter(s => meets(g.start, g.end, [s]))
+    if (!runs.length) return kept(g.start, g.end) ? [g] : []
+    return runs.map(([a, b], k) => {
+      const s = Math.max(a, g.start), was = Math.max(s, old.find(o => o[1] > s)?.[0] ?? s)   // was: the first moment from here that already played
+      return {...g, start: s, end: k < runs.length - 1 ? Math.min(b, g.end) : g.end, at: Math.max(round(g.at + toOut(was) - toOut(g.start) - (was - s)), 0)}
+    })
+  })
+  job.caps = job.caps.filter(c => kept(start(c), c.end))
+  for (const c of job.caps) { const a = start(c), to = sooner(a, c.end); if (to < a) c.lines.forEach(l => l[2] = l[2].map(t => t <= first + .01 ? to : t)); c.end = later(c.end) }
+  if (job.sfx) job.sfx = job.sfx.filter(s => isSong(s) || stays(s[0]))
+  if (job.flashes) job.flashes = job.flashes.filter(f => stays(f[0]))
+  for (const row of ['big', 'zooms', 'marks', 'bw', 'vol', 'notes', 'speed']) if (job[row]) {
+    job[row] = job[row].filter(w => kept(w[0], w[1] ?? last))
+    if (row != 'speed') for (const w of job[row]) if (w[1] != null) { w[0] = sooner(w[0], w[1]); w[1] = later(w[1]) }
+  }
+  job.segs = next
+}
+function cutAt(i, d, edge) {   // where an end of a piece lands in the footage when it is pulled d seconds; never into the next piece
+  const [a, b] = job.segs[i], low = job.segs[i - 1]?.[1] ?? 0, high = Math.max(job.segs[i + 1]?.[0] ?? Math.floor(video.duration * 100) / 100 - .05, b) || b
+  if (edge == 'from') return round(Math.max(Math.min(d > 0 ? toSrc(toOut(a) + d) : a + d * rateAt(a), b - .2), Math.min(low, a)))
+  return round(Math.min(Math.max(d < 0 ? toSrc(toOut(b) + d) : b + d * rateAt(b - .001), a + .2), high))
+}
+async function pull(i, d, edge) {
+  const at = cutAt(i, d, edge), k = edge == 'from' ? 0 : 1
+  if (at == job.segs[i][k]) return say(d > 0 == !k ? 'A piece of video lasts at least 0.2 seconds' : 'There is no more footage on this side', true)
+  const done = edit(() => recut(job.segs.map((s, n) => n != i ? s : k ? [s[0], at] : [at, s[1]])))
+  seek(k ? toOut(at) - .05 : toOut(at)); await done
+}
 function pause() { if (!clip) return; playing = false; hush(); video.pause(); Object.values(extra).forEach(v => v.pause()) }
 function toggle() {
   if (playing) { held = now(); return pause() }
@@ -565,11 +619,12 @@ function toggle() {
 }
 
 // ---- timeline and side panel
-const ROWS = {caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
+const ROWS = {segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
 const rowsNow = () => Object.keys(ROWS).filter(r => r == 'notes' ? isPov() && job.notes?.length : r == 'guests' ? !isPov() && job.guests?.length : true)   // rare ones only when the clip has them
 const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
 function items() {
   return [
+    ...job.segs.map(([a, z], i) => ({row: 'segs', i, a, z, name: `video ${i + 1}`, colour: 'none'})),
     ...job.caps.map((c, i) => ({row: 'caps', i, a: start(c), z: c.end, name: text(c), colour: 'var(--cap)'})),
     ...allSounds().map(({row, i, s}) => { const song = row == 'music' || isSong(s); return {row, i, lane: song ? 'music' : 'sfx', a: s[0], end: span(row, s).z, name: s[1].replace(/\.mp3$/, ''), colour: song ? 'var(--music)' : 'var(--sfx)'} }),
     ...(isPov() ? [] : (job.big || []).map((b, i) => ({row: 'big', i, a: b[0], z: b[1] ?? job.segs.at(-1)[1], name: 'big', colour: 'var(--big)'}))),
@@ -591,7 +646,7 @@ function draw() {
   Object.assign(ruler, {tabIndex: 0, role: 'slider', ariaLabel: 'Position in the clip', ariaValueMin: 0, ariaValueMax: T.toFixed(1), ariaValueNow: now().toFixed(1), ariaValueText: fmt(now())}); ruler.dataset.key = 'ruler'
   for (let s = 0; s <= T; s += T > 40 ? 5 : 2) ruler.append(el('span', '', {left: s / T * 100 + '%'}, s + 's'))
   tl.append(ruler)
-  const tops = {}, high = r => r == 'vol' ? 40 : 26
+  const tops = {}, high = r => r == 'vol' || r == 'segs' ? 40 : 26
   let next = 24
   for (const r of rowsNow()) { tops[r] = next; next += high(r) + 2 }
   tl.style.height = next + 4 + 'px'
@@ -600,17 +655,20 @@ function draw() {
   whole.title = 'The video’s own sound. Click it to change how loud all of it is'; whole.dataset.key = 'wave'
   whole.setAttribute('aria-label', `The video’s own sound, ${Math.round((job.voice ?? 1) * 100)}%`); whole.setAttribute('aria-pressed', sel?.row == 'voice')
   whole.append(document.createElement('canvas')); whole.onclick = () => { sel = {row: 'voice', i: 0}; draw() }
-  tl.append(whole); loadWave(); drawWave()
+  tl.append(whole, el('canvas', 'film', {top: tops.segs + 'px'})); loadWave(); drawWave(); loadFilm(); drawFilm()
   for (const [, b] of job.segs.slice(0, -1)) { const at = toOut(b); tl.append(Object.assign(el('div', '', {position: 'absolute', left: at / T * 100 + '%', top: '20px', bottom: '14px', borderLeft: '2px dashed #fff8'}), {title: 'Cut'})) }
   for (const it of items()) {
-    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (it.row == 'vol' ? ' tall' : '') + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
+    const a = toOut(it.a), z = it.end ?? (it.z && toOut(it.z)), lane = it.lane || it.row, e = el('button', 'it' + (it.row == 'vol' || it.row == 'segs' ? ' tall' : '') + (sel?.row == it.row && sel.i == it.i ? ' sel' : ''), {left: a / T * 100 + '%', top: tops[lane] + 1 + 'px', background: it.colour, ...(z ? {width: Math.max((z - a) / T * 100, .6) + '%'} : {})}, it.name)
     e.title = `${it.name}  ${fmt(a)}`; e.dataset.key = `tl.${it.row}.${it.i}`
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (z) e.append(el('i', '', {}))
-    if (it.end || ['bw', 'speed', 'vol', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
+    if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
-    e.onclick = () => { if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) } }
-    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
+    e.onclick = ev => {
+      if (it.row == 'segs' && ev.detail) { pause(); const r = tl.getBoundingClientRect(); seek((ev.clientX - r.left) / r.width * total()) }   // the row is full: a click also moves the yellow line
+      if (sel?.row != it.row || sel.i != it.i) { sel = {row: it.row, i: it.i}; draw(); document.querySelector('#side .sel')?.scrollIntoView({block: 'nearest'}) }
+    }
+    e.onkeydown = ev => { const d = {ArrowLeft: -.1, ArrowRight: .1}[ev.key]; if (d) { ev.preventDefault(); ev.stopPropagation(); if (it.row == 'segs') { pause(); pull(it.i, d, ev.shiftKey || 'from') } else if (!ev.shiftKey || z) edit(() => move(it, d, ev.shiftKey)) } }
     tl.append(e)
   }
   tl.append(Object.assign(el('div', '', {}), {id: 'head'}))
@@ -634,7 +692,7 @@ function draw() {
     return b
   }
   $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; pace(video.currentTime)
-  $('split').disabled = !['sfx', 'music'].includes(sel?.row); $('baron').checked = !job.no_bar
+  $('split').disabled = !!sel && !['segs', 'sfx', 'music'].includes(sel.row); $('baron').checked = !job.no_bar
   for (const id of ['p0', 'p1', 'title', 'ad']) $(id).disabled = !!job.no_bar
   $('sfxs').replaceChildren(...allSounds().map(({row: kind, i, s}) => {
     const row = el('div', 'row' + (sel?.row == kind && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(s[0]))), end = el('div', '', {})
@@ -687,6 +745,7 @@ function picked(el) {
   p.replaceChildren()
   if (!it) { sel = null; $('del').disabled = true; p.textContent = 'Click an item to change it'; return }
   p.append(`${it.name.slice(0, 16)}  ${fmt(toOut(it.a))}  `)
+  if (it.row == 'segs') p.append(`${(toOut(it.z) - toOut(it.a)).toFixed(1)} s. Drag its ends to cut more or bring footage back`)
   if (it.row == 'flashes') {
     const s = el('select', '', {}); s.setAttribute('aria-label', 'Flash color')
     s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
@@ -772,13 +831,21 @@ function grab(ev, it, e) {
   if (ev.button) return
   const edge = ev.target.tagName == 'I' && (ev.target.className || 'end'), x0 = ev.clientX, px = $('tl').clientWidth, left = e.offsetLeft, width = e.offsetWidth
   let d = 0
+  if (it.row == 'segs') { if (!edge) return; pause() }   // a piece keeps its place, only its ends move
   e.setPointerCapture(ev.pointerId)
-  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px' }
-  e.onpointercancel = () => { e.onpointermove = null; draw() }
-  e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; edit(() => move(it, d / px * total(), edge)); draw() }
+  e.onpointermove = m => { d = m.clientX - x0; if (Math.abs(d) < 3) d = 0; if (edge != 'end') e.style.left = left + d + 'px'; if (edge) e.style.width = Math.max(edge == 'end' ? width + d : width - d, 6) + 'px'; if (it.row == 'segs' && !video.seeking) video.currentTime = cutAt(it.i, d / px * total(), edge) }
+  e.onpointercancel = () => { e.onpointermove = null; draw(); if (it.row == 'segs') seek(held) }
+  e.onpointerup = () => { e.onpointermove = null; if (!d) return; sel = {row: it.row, i: it.i}; if (it.row == 'segs') { if (!busy()) pull(it.i, d / px * total(), edge) } else edit(() => move(it, d / px * total(), edge)); draw() }
 }
 function remove({row, i} = sel || {}) {
   if (!row || row == 'voice') return
+  if (row == 'segs') {
+    if (job.segs.length < 2) return say('This is the only piece of video. Split it first, then delete the part you do not want.', true)
+    if (busy()) return
+    pause(); sel = null
+    const at = toOut(job.segs[i][0]), done = edit(() => recut(job.segs.filter((_, n) => n != i)))
+    seek(at); return done
+  }
   sel = null
   edit(() => job[row].splice(i, 1))
 }
@@ -812,7 +879,13 @@ for (const [id, set] of [['p0', v => job.pov[0] = v], ['p1', v => job.pov[1] = v
 $('ad').onchange = () => edit(() => { $('ad').checked ? job.ad = true : delete job.ad })
 $('addsfx').onclick = () => edit(() => { (job.sfx ||= []).push([round(toSrc(now())), $('snd').value]); sel = {row: 'sfx', i: job.sfx.length - 1} })
 function split() {
-  if (!['sfx', 'music'].includes(sel?.row)) return
+  if (!sel || sel.row == 'segs') {
+    const t = round(toSrc(now())), i = job.segs.findIndex(([a, b]) => t > a + .1 && t < b - .1)
+    if (i < 0) return say('Put the yellow line inside a piece of video first, then split.', true)
+    pause()
+    return edit(() => { const [a, b] = job.segs[i]; job.segs.splice(i, 1, [a, t], [t, b]); sel = {row: 'segs', i: i + 1} })
+  }
+  if (!['sfx', 'music'].includes(sel.row)) return
   const {row, i} = sel, s = job[row][i], {a, z} = span(row, s), o = now()
   if (!(o > a + .05 && o < z - .05)) return say('Put the yellow line inside the sound first, then split.', true)
   pause()

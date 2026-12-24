@@ -1,6 +1,6 @@
 # Clip Fixer
 
-Fix vertical clips by hand on a timeline: captions, sounds, big-camera moments and the white bar. It runs on your own PC, and only your PC can open it.
+Fix vertical clips by hand on a timeline: cuts, captions, sounds, big-camera moments and the white bar. It runs on your own PC, and only your PC can open it.
 
 **Just want to use it?** Get the zip for Windows 10 or 11 from [Releases](https://github.com/qsinded/clipfix/releases), extract it and open `Clip Fixer.exe`. Finding moments and editing with Claude need [Claude Code](https://code.claude.com/docs/en/setup) on the PC, signed in with your own account.
 
