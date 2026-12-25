@@ -155,7 +155,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   </div>
   <div data-tab="effects">
   <p>Each one starts at the yellow line.</p>
-  <div class="pick"><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addfast" title="Twice as fast from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add speed up</button><button id="addzoom">Add zoom</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button><button id="addbig">Add big camera</button></div>
+  <div class="pick"><button id="addspeed" title="Slow motion from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add slow motion</button><button id="addfast" title="Twice as fast from the yellow line. Pick another speed after adding it; drag its ends to make it longer or shorter.">Add speed up</button><button id="addzoom">Add zoom</button><button id="addgreen" title="The picture lights up green for a moment: something good happens">Green light</button><button id="addred" title="The picture lights up red for a moment: something bad happens">Red light</button><button id="addflash">Add flash</button><button id="addbw" title="From the yellow line to the end of the clip. Drag its ends on the timeline to change that.">Add black and white</button><button id="addmark" title="A red circle with an arrow tapping it. Drag it to its place in the preview.">Add circle</button><button id="addbig">Add big camera</button></div>
   <h2>Dead air</h2>
   <p>Finds the silent gaps in the video’s own sound. Nothing is cut until you say so. Watch each one first: with music or game sound a gap may not be found, and very soft words can look silent.</p>
   <div class="pick"><button id="findquiet">Find dead air</button><button id="cutquiet" class="main" hidden></button></div><div id="quiets"></div>
@@ -912,7 +912,7 @@ function items() {
     ...(job.vol || []).map((v, i) => ({row: 'vol', i, a: v[0], z: v[1], name: v[2] ? Math.round(v[2] * 100) + '%' : 'silent', colour: v[2] ? '#2f7fb866' : '#b3322c66'})),
     ...(job.speed || []).map((s, i) => ({row: 'speed', i, a: s[0], z: s[1], name: paceName(s[2]), colour: s[2] < 1 ? '#0f766e' : '#a16207'})),
     ...(job.zooms || []).map((b, i) => ({row: 'zooms', i, a: b[0], z: b[1], name: Math.round(b[2] * 100) + '%', colour: '#a0521f'})),
-    ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1] + strength(f), colour: f[1] == 'red' ? '#b3322c' : '#6b7280'})),
+    ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1] + strength(f), colour: {red: '#b3322c', green: '#15803d'}[f[1]] || '#6b7280'})),
     ...(job.marks || []).map((m, i) => ({row: 'marks', i, a: m[0], z: m[1], name: 'circle', colour: '#c2141b'})),
     ...(job.bw || []).map((b, i) => ({row: 'bw', i, a: b[0], z: b[1], name: 'black and white' + strength(b), colour: 'linear-gradient(90deg,#111,#666)'})),
   ]
@@ -1092,7 +1092,7 @@ function picked(el) {
   if (it.row == 'segs') p.append(`${(toOut(it.z) - toOut(it.a)).toFixed(1)} s. Drag its ends to cut more or bring footage back`)
   if (it.row == 'flashes') {
     const s = el('select', '', {}); s.setAttribute('aria-label', 'Flash color')
-    s.add(new Option('White', 'white')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
+    s.add(new Option('White', 'white')); s.add(new Option('Green', 'green')); s.add(new Option('Red', 'red')); s.value = job.flashes[it.i][1]; s.dataset.key = 'picked'
     s.onchange = () => edit(() => { job.flashes[it.i][1] = s.value }); p.append(s)
   }
   if (it.row == 'flashes' || it.row == 'bw') {
@@ -1532,7 +1532,7 @@ function card(el) {
     const c = [field('color', 'Text', 'color', {}, {now: '#' + (s.color || 'FFFFFF').toLowerCase(), out: hex}), field('edge_color', 'Outline', 'color', {}, {now: '#' + (s.edge_color || '000000').toLowerCase(), out: hex}), field('accent', 'Accent', 'color', {}, {now: '#' + (s.accent || 'FFFFFF').toLowerCase(), out: hex})]
     const font = field('font', 'Font', 'select', {}, {now: s.font, options: [...$('font').options].slice(1).map(o => [o.value, o.value])}), up = field('upper', 'Capitals', 'checkbox', {}, {now: !!s.upper})
     field('size', 'Letter size', 'number', {min: 60, max: 200}, {now: String(s.size), out: Number}); field('words', 'Words at once', 'number', {min: 1, max: 8, placeholder: 'all'}, {now: String(s.words ?? ''), out: nums})
-    field('zoom', 'Zoom', 'number', {min: 1.05, max: 1.6, step: .05, placeholder: 'none'}, {now: String(s.zoom ?? ''), out: nums}); field('flash', 'Flash', 'select', {}, {now: s.flash || '', options: [['', 'None'], ['white', 'White'], ['red', 'Red']], out: v => v || null})
+    field('zoom', 'Zoom', 'number', {min: 1.05, max: 1.6, step: .05, placeholder: 'none'}, {now: String(s.zoom ?? ''), out: nums}); field('flash', 'Flash', 'select', {}, {now: s.flash || '', options: [['', 'None'], ['white', 'White'], ['green', 'Green'], ['red', 'Red']], out: v => v || null})
     const show = () => {
       const t = (x, col) => el('span', '', {color: col, fontFamily: `"${font.value}"`, webkitTextStroke: `6px ${c[1].value}`, paintOrder: 'stroke fill'}, up.checked ? x.toUpperCase() : x.toLowerCase())
       look.replaceChildren(t('This is the ', c[0].value), t('style', c[2].value))
@@ -1559,7 +1559,7 @@ function card(el) {
   box.replaceChildren(title, look, ...(facts ? [el('div', '', {color: 'var(--dim)'}, facts)] : []), sets, rules, foot)
 }
 $('addbw').onclick = () => edit(() => { (job.bw ||= []).push([round(toSrc(Math.min(now(), total() - .5))), job.segs.at(-1)[1]]); sel = {row: 'bw', i: job.bw.length - 1} })
-$('addflash').onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
+for (const [button, colour] of [['addflash'], ['addgreen', 'green'], ['addred', 'red']]) $(button).onclick = () => edit(() => { (job.flashes ||= []).push([round(toSrc(now())), colour || setup.styles[$('look').value].flash || 'white']); sel = {row: 'flashes', i: job.flashes.length - 1} })
 $('addmark').onclick = () => edit(() => { const a = round(toSrc(now())); (job.marks ||= []).push([a, round(toSrc(Math.min(toOut(a) + 3, total()))), 975, 900]); sel = {row: 'marks', i: job.marks.length - 1} })
 $('addcap').onclick = () => { openTab('captions'); return edit(() => {
   const a = round(toSrc(now())), c = {lines: [['w', 'NEW CAPTION', [a, round(a + .2)]]], end: round(a + 1.2)}

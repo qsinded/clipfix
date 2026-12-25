@@ -41,7 +41,7 @@ Measure the main captions on the stills, not a title bar, watermark or one-off t
 
 rules: how to edit a new clip this way, plain English, at most 900 characters. Cover how it opens, how captions are written and when the accent is used, how often something changes on screen,
 when the camera grows, when it punches in and for how long, what a flash lands on, which sounds land where and how many, how it ends. Describe the method only: do not repeat their lines, jokes, names or channel.
-The other editor can do these: trims, captions, one accent colour, capitals for a shout, enlarging the camera, hard punch-in zooms on the camera, white or red flashes, friends' cameras, a red circle with an arrow tapping it, simple motion graphics (big title, checklist, number counting up, name tag, progress bar), music, turning the video's own sound down for the whole clip, and these sounds: {sounds}. A white title bar is always on top of every clip, so leave it out.
+The other editor can do these: trims, captions, one accent colour, capitals for a shout, enlarging the camera, hard punch-in zooms on the camera, white, green or red flashes, friends' cameras, a red circle with an arrow tapping it, simple motion graphics (big title, checklist, number counting up, name tag, progress bar), music, turning the video's own sound down for the whole clip, and these sounds: {sounds}. A white title bar is always on top of every clip, so leave it out.
 not_copied: short names of effects in this video that are not in that list (such as slow zooms, shakes, blur transitions, emojis, music). Empty if none."""
 
 

@@ -94,6 +94,7 @@ class Edits(unittest.TestCase):
         self.do("grey", start=9, end=12, amount=0.4)
         self.do("grey", id=self.ids["bw"][0], end=12.4)   # moving it keeps the strength
         self.do("flash", start=6, name="red", amount=0.5)
+        self.do("flash", id=self.ids["flashes"][0], name="green")
         self.do("flash", id=self.ids["flashes"][0], name="white")
         self.assertEqual((self.job["bw"][0][2], self.job["flashes"][0][1:]), (0.4, ["white", 0.5]))
         text = live.describe(self.job, self.ids)

@@ -12,7 +12,7 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 "no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
-Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"; two more numbers, 0-1 across and 0-1 down, aim it: [start, end, 1.2, 0.5, 1] shows the bottom middle). Flashes: "flashes": [[t, "white"], [t, "red"]]. A third number, 0.1-1, makes a flash weaker.
+Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"; two more numbers, 0-1 across and 0-1 down, aim it: [start, end, 1.2, 0.5, 1] shows the bottom middle). Flashes: "flashes": [[t, "white"], [t, "red"], [t, "green"]]; green = something good happens, red = something bad. A third number, 0.1-1, makes a flash weaker.
 Black and white: "bw": [[start, end]] takes the colour out of the picture there (a third number, 0.1-1, is how much); bar, captions and flashes keep theirs.
 Slow motion and fast parts: "speed": [[start, end, 0.33]] plays that part at that speed (0.33 = 3 times slower, 2 = twice as fast). Everything after it
 moves along, because all other times are seconds of the source too. In slow motion the video's own sound sinks away.
@@ -64,7 +64,7 @@ def load_styles():
 KEYED = {k: v["keys"] for k, v in load_styles().items() if "keys" in v}   # templates that need no facecam; all have the same colour names
 PICTURED = {k for k, v in load_styles().items() if "picture" in v}   # templates with a picture on black: nothing is burned in low down
 KEYS = KEYED["pov"]
-FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5)}   # colour (BGR), transparency at the start, seconds to fade out
+FLASH = {"white": ("FFFFFF", "20", 0.3), "red": ("2020FF", "50", 0.5), "green": ("40E020", "50", 0.5)}   # colour (BGR), transparency at the start, seconds to fade out
 
 
 def flashes(job, top):

@@ -137,6 +137,7 @@ class Styles(unittest.TestCase):
         both = pov_style.grey({**j, "bw": [[2, 12, 0.5], [8, 15]]})   # where two overlap only the stronger one counts
         self.assertIn("'gte(t,8.000)*lt(t,15.000)'", both)
         self.assertIn("'(gte(t,2.000)*lt(t,12.000))*not(gte(t,8.000)*lt(t,15.000))'", both)
+        self.assertIn("40E020", pov_style.flashes({**j, "flashes": [[2, "green"]]}, 0)[0][2])
         see = lambda f: pov_style.flashes({**j, "flashes": [f]}, 0)[0][2].split("1a&H")[1][:2]
         self.assertEqual([see([2, "white"]), see([2, "white", 1]), see([2, "white", 0.5])], ["20", "20", "90"])
 

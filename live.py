@@ -382,7 +382,7 @@ caption: start, end, lines (1-3), hot (accent color), shout (bigger capitals)
 sound: start, name, amount (volume, 1 = normal), rate (speed of the sound, 0.25-4: 0.5 = twice as slow and deeper)
 big: start, end (the camera grows)
 zoom: start, end, amount (1.05-1.6, a punch-in on the camera)
-flash: start, name (white or red), amount (strength, 0.1-1, 1 = normal)
+flash: start, name (white; green = a green light for something good: a win, a right answer; red = a red light for something bad: a fail, a loss), amount (strength, 0.1-1, 1 = normal)
 tempo: start, end, amount (speed of the video there: 0.33 = 3 times slower, 2 = twice as fast; start and end are the part as it plays now, and everything after it moves). Under 0.8 s of footage is enough for slow motion
 grey: start, end, amount (strength, 0.1-1: 1 = fully black and white, 0.5 = half the colour left) (captions keep their colour)
 music: start, end, name, amount (0.3 = under a voice). rate as in sound. A song longer than its file starts over
