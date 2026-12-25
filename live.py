@@ -185,6 +185,7 @@ def apply(job, ids, q, heard=()):
     if kind == "picture":
         known = pov_style.media()
         if old:
+            known.setdefault(old[2], {"w": 1, "h": 1})   # a part of the clip's own footage that the user put there
             q = {"start": o(old[0]), "end": o(old[1]), "name": old[2], "x": old[3], "y": old[4], "amount": old[5], **q}
         a, b = span()
         name = q.get("name")
@@ -512,7 +513,7 @@ def attach(me, clip):
     if me.get("terminal"):
         return enter(me, clip)
     path = app.find(clip)
-    job = app.load(path)
+    job = app.opened(path)
     with lock:
         if not me["on"]:
             raise ValueError("The user stopped this. Do nothing more.")
@@ -539,7 +540,7 @@ def enter(me, clip):
     path = app.find(clip)
     if not path:
         raise ValueError("There is no such clip. Take the name from source, action clips")
-    job, hello = app.load(path), "Claude in the terminal opened this clip"
+    job, hello = app.opened(path), "Claude in the terminal opened this clip"
     with lock:
         me.update(clip=clip, path=path, job=job, ids=label(job), heard=heard_in(path), told=True, rules_warnings=app.warnings(job, app.rules_of(path)))
         shown.update(clip=clip, n=shown["n"] + 1)
@@ -550,7 +551,7 @@ def enter(me, clip):
 
 def refresh(me):
     """What the user, or another Claude, changed in the clip since this terminal saw it."""
-    now = app.load(me["path"])
+    now = app.opened(me["path"])
     if now != me["job"]:
         me.update(job=now, ids=label(now), told=False)
 
@@ -713,7 +714,7 @@ def use(me, tool, q):
         view = app.view(job, me["path"])
         app.write(me["path"][:-5] + ".fix.json", job)
         views[me["clip"]] = view
-        me.update(job=app.load(me["path"]) if me.get("terminal") else job, ids=ids, edits=me["edits"] + 1, step="Editing")
+        me.update(job=app.opened(me["path"]) if me.get("terminal") else job, ids=ids, edits=me["edits"] + 1, step="Editing")
         note(me["clip"], kind="edit", what=what, why=str(q.get("why", ""))[:200], at=at, job=job)
         warn = [w for w in view["warnings"] if w not in me["rules_warnings"]]
         return [{"type": "text", "text": "Done.\n" + describe(job, ids) + ("\nWarnings: " + " ".join(warn) if warn else "")}]
@@ -890,7 +891,7 @@ def start(clip, path, text, port, redo=False):
             raise ValueError("Claude is still working in this chat")
         if len(runs) >= TOGETHER:
             raise ValueError(f"Claude is working in {TOGETHER} chats already. Wait for one to finish, or stop one.")
-        job = app.load(path) if path else None
+        job = app.opened(path) if path else None
         if redo:   # before the run is counted: if this fails, the chat stays free
             new = app.fit_pov(clean(job, app.load(path, True)["caps"]))
             app.check(new, app.read(path))

@@ -174,7 +174,7 @@ class Rules(unittest.TestCase):
         self.bad(flashes=[[11, "red", "1"]])
         for w in ([12, 20, 0], [12, 20, 1.1], [12, 20, "1"], [12, 20, 1, 1], [12, 12], [-1, 5], [1], [1, "2"]):
             self.bad(bw=[w])
-        for y in (-1921, 1921, "0", None, True, float("nan")):
+        for y in (-3841, 3841, "0", None, True, float("nan")):
             self.bad(vid_y=y)
         server.check(job(speed=[[14, 15, 2.5], [12, 14, 0.3333]]), job())
         for w in ([12, 12, 0.5], [12, 14], [12, 14, 0], [12, 14, 20], [12, 14, "2"], [-1, 4, 2]):
@@ -221,6 +221,28 @@ class Frames(unittest.TestCase):
     def test_the_film_strip_has_a_picture_for_every_moment(self):
         for full in ("250", "3"):   # few full pictures in the video, or enough to use only those
             self.pictures(full)
+
+    def test_glued_shots_open_as_pieces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(tmp + "/c/work"); os.makedirs(tmp + "/c/source")
+            server.subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=160x90:d=2:r=30[a];color=blue:s=160x90:d=1:r=30[b];testsrc=s=160x90:d=2:r=30[c];[a][b][c]concat=3", f"{tmp}/c/work/a.mp4"], check=True)
+            server.shutil.copy(f"{tmp}/c/work/a.mp4", f"{tmp}/c/source/full.mp4")
+            path, plain = f"{tmp}/c/work/x.json", {"src": "a.mp4", "look": "pov", "pov": ["A", "B"], "title": "T", "segs": [[0.5, 5]], "caps": [], "sfx": []}
+            server.write(path, plain)
+            got = server.opened(path)
+            self.assertEqual([[round(t, 1) for t in s] for s in got["segs"]], [[0.5, 2], [2, 3], [3, 5]])
+            self.assertEqual(server.slice_segs(got["segs"], 0, 99), [[0.5, 5]])   # renders as before
+            self.assertFalse(os.path.exists(path[:-5] + ".fix.json"))             # only looking changes nothing
+            got["segs"] = [[0.5, 5]]
+            server.write(path[:-5] + ".fix.json", got)
+            self.assertEqual(server.opened(path)["segs"], [[0.5, 5]])             # joined again by the user: stays
+            self.assertEqual(list(server.own_footage(path)), ["clip:a.mp4", "clip:../source/full.mp4"])
+            item = lambda f: {**plain, "media": [[1, 2, f, 540, 900, 1080, 0, 1]]}
+            server.check(item("clip:a.mp4"), plain); server.check(item("clip:../source/full.mp4"), plain)
+            for f in ("clip:other.mp4", "clip:../x.mp4", "clip:../source/../x.mp4", "clip:../source/a.txt", "clip:C:/x.mp4"):
+                with self.assertRaisesRegex(ValueError, "gone from the media"):
+                    server.check(item(f), plain)
+            self.assertEqual(server.shots_of({"src": "a.mp4", "cam": [0, 0, 9, 9]}, path), [])
 
     def test_no_function_of_the_page_replaces_another(self):   # a second function with the same name silently wins: once it stopped all sound
         with open(os.path.join(os.path.dirname(os.path.abspath(server.__file__)), "index.html"), encoding="utf8") as f:
@@ -341,6 +363,8 @@ class Http(unittest.TestCase):
         self.assertEqual((r.status, d, r.headers["Content-Range"]), (206, bytes(range(10, 20)), "bytes 10-19/100"))
         self.assertEqual(self.ask("GET", "/media?clip=camp/work/one.json&file=a.mp4", Range="bytes=500-")[0].status, 416)
         self.assertEqual(self.ask("GET", "/media?clip=camp/work/one.json&file=secret.txt")[0].status, 404)
+        for f in ("secret.txt", "../../secret.mp4", "../source/../secret.mp4"):
+            self.assertEqual([self.ask("GET", f"/{at}?clip=camp/work/one.json&t=0&file={f}")[0].status for at in ("api/still", "media")], [404, 404])
         self.assertEqual(self.ask("GET", "/api/open?clip=../../x.json")[0].status, 404)
 
     def test_bad_edit_is_refused_with_a_reason(self):

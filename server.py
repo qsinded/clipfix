@@ -1,6 +1,6 @@
 """Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
 Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
-import array, base64, copy, glob, json, math, mimetypes, os, re, secrets, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+import array, base64, copy, functools, glob, json, math, mimetypes, os, re, secrets, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -87,6 +87,75 @@ def add_media(name, data):
     return new + end
 
 
+VIDEO = (".mp4", ".mov", ".mkv", ".webm")
+
+
+def own_footage(path):
+    """The videos a clip was made from: its own files and the campaign's source folder. "clip:<file>" -> w, h, secs, sound."""
+    work, out = os.path.dirname(path), {}
+    source = os.path.join(work, "..", "source")
+    names = [f for f in dict.fromkeys(files(read(path))) if f] + ["../source/" + f for f in (sorted(os.listdir(source)) if os.path.isdir(source) else []) if f.lower().endswith(VIDEO)]
+    for f in names:
+        file = os.path.join(work, f)
+        try:
+            out["clip:" + f] = pov_style.measured(os.path.abspath(file), os.path.getmtime(file))
+        except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError):
+            pass   # gone, or not a video: it is just not offered
+    return out
+
+
+@functools.lru_cache(256)
+def still(file, t, changed):
+    """A small picture of one moment of a video."""
+    return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", file, "-frames:v", "1", "-vf", "scale=256:168:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "-"], capture_output=True, check=True).stdout
+
+
+def is_own(name, original):
+    return name in files(original) or bool(re.fullmatch(r"\.\./source/[^/\\:]+", name)) and name.lower().endswith(VIDEO)
+
+
+@functools.lru_cache(64)
+def shots(file, changed):
+    """When the picture changes from one shot to the next: one frame that differs far more from the last than those around it."""
+    kept = file + ".shots"   # looking takes seconds, so it is done once
+    try:
+        if os.path.getmtime(kept) >= changed:
+            return read(kept)
+    except (OSError, ValueError):
+        pass
+    r = subprocess.run(["ffmpeg", "-v", "error", "-an", "-i", file, "-vf", "scale=320:-2:flags=area,scdet=t=100,metadata=print:key=lavfi.scd.mafd:file=-", "-f", "null", "-"], capture_output=True, text=True)
+    seen, out = [(float(t), float(d)) for t, d in re.findall(r"pts_time:([\d.]+)\s+lavfi\.scd\.mafd=([\d.]+)", r.stdout)], []
+    for i, (t, d) in enumerate(seen):
+        near = [x for s, x in seen[max(i - 15, 0):i + 16] if s != t and abs(s - t) <= 0.25]
+        if d > 4 and near and d > 2.5 * max(near):
+            out.append(round(t, 3))
+    if not r.returncode:
+        write(kept, out)
+    return out
+
+
+def shots_of(job, path):
+    """Not for clips with a facecam (the game changes all the time) and not for long recordings."""
+    file = os.path.join(os.path.dirname(path), job["src"])
+    try:
+        return [] if job.get("cam") or pov_style.measured(os.path.abspath(file), os.path.getmtime(file))["secs"] > 240 else shots(os.path.abspath(file), os.path.getmtime(file))
+    except (OSError, ValueError, KeyError, StopIteration, subprocess.CalledProcessError):
+        return []
+
+
+def opened(path, fresh=False):
+    """The clip with every shot as its own piece, also when the cuts were made before the video came here. Touching pieces render as one, so nothing changes.
+    Done once ("cuts"): pieces the user joined or cut after that stay as they are."""
+    job = load(path, fresh)
+    if "cuts" not in job:
+        at = shots_of(job, path)
+        for a, b in job.pop("segs"):
+            edge = [a, *(t for t in at if a + 0.1 < t < b - 0.1), b]
+            job.setdefault("segs", []).extend([x, y] for x, y in zip(edge, edge[1:]))
+        job["cuts"] = True
+    return job
+
+
 def check(job, original):
     """Raise ValueError with a reason the user can read."""
     def need(ok, why):
@@ -160,12 +229,12 @@ def check(job, original):
     parts = sorted(job.get("vol", []))
     need(all(a[1] <= b[0] for a, b in zip(parts, parts[1:])), "Two volume changes cannot overlap. Move or shorten one first.")
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
-    for k, low, high in (("cap_x", 0, 1080), ("vid_x", -1080, 1080)):
+    for k, low, high in (("cap_x", 0, 1080), ("vid_x", -2160, 2160), ("vid_z", 0.3, 3)):
         need(k not in job or type(job[k]) in (int, float) and low <= job[k] <= high, "Captions and video must stay on the screen")
     have = pov_style.media() if job.get("media") else {}
     for m in job.get("media", []):
         need(len(m) == 8 and all(type(n) in (int, float) for n in (*m[:2], *m[3:])) and 0 <= m[0] < m[1], "A picture or video must end after it starts")
-        need(m[2] in have, f"This file is gone from the media folder: {m[2]}")
+        need(is_own(m[2][5:], original) if str(m[2]).startswith("clip:") else m[2] in have, f"This file is gone from the media folder: {m[2]}")
         need(0 <= m[3] <= 1080 and 0 <= m[4] <= 1920 and 40 <= m[5] <= 3000, "A picture or video must stay on the screen")
         need(0 <= m[6] <= 2 and 0 <= m[7] <= 36000, "The volume of a video must be between 0 and 200%")
     for g in job.get("graphics", []):
@@ -177,7 +246,7 @@ def check(job, original):
         need(re.fullmatch("[0-9A-Fa-f]{6}", str(g[7])), "A graphic needs a color")
     for n in job.get("asks", []):
         need(len(n) == 3 and all(type(t) in (int, float) for t in n[:2]) and 0 <= n[0] < n[1] and isinstance(n[2], str) and len(n[2]) <= 500, "A note is at most 500 letters")
-    need("vid_y" not in job or type(job["vid_y"]) in (int, float) and -1920 <= job["vid_y"] <= 1920, "The video must stay on the screen")
+    need("vid_y" not in job or type(job["vid_y"]) in (int, float) and -3840 <= job["vid_y"] <= 3840, "The video must stay on the screen")
     need(not job.get("font") or job["font"] in font_info.FONTS, "Unknown font")
     need(set(files(job)) <= set(files(original)), "The clip's video files cannot be changed here")
 
@@ -307,7 +376,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "vid_z": pov_style.size_of(job), "footage": own_footage(path), "shots": shots_of(job, path), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def save_style(q):
@@ -572,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
         if not path:
             return self.reply({"error": "Not found"}, 404)
         if not post and at == "/api/open":
-            job = load(path, "fresh" in q)
+            job = opened(path, "fresh" in q)
             return self.reply(view(job, path))
         if not post and at == "/api/wave":
             a, b = float(q["from"]), float(q["to"])
@@ -584,9 +653,12 @@ class Handler(BaseHTTPRequestHandler):
             if not (0 <= a < b <= a + 7200 and 1 <= n <= 400):
                 raise ValueError("That part is too long to draw")
             return self.reply(strip(os.path.join(os.path.dirname(path), read(path)["src"]), a, b, n), kind="image/jpeg")
+        if not post and at == "/api/still" and is_own(q["file"], read(path)):
+            video = os.path.join(os.path.dirname(path), q["file"])
+            return self.reply(still(video, max(float(q["t"]), 0), os.path.getmtime(video)), kind="image/jpeg")
         if not post and at == "/media":
             video = os.path.join(os.path.dirname(path), q.get("file", ""))
-            return self.file(video) if q.get("file") in files(read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)
+            return self.file(video) if is_own(q.get("file", ""), read(path)) and os.path.isfile(video) else self.reply({"error": "Not found"}, 404)
         if at == "/api/live":
             if post:
                 live.start(q["clip"], path, q.get("text"), self.server.server_address[1], q.get("redo") is True)

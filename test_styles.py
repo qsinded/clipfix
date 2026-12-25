@@ -176,6 +176,26 @@ class Styles(unittest.TestCase):
             peaks = server.wave(tmp + "/a.mp4", 0.5, 4.5)["peaks"]
             self.assertAlmostEqual(next(i for i, x in enumerate(peaks) if x > 50) / 50, 2.5, delta=0.05)
 
+    def test_the_video_can_be_resized_and_its_own_footage_laid_over_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=1080x1680:d=2:r=30[a];color=blue:s=1080x1680:d=2:r=30[b];[a][b]concat", "-f", "lavfi", "-i", "anullsrc=d=4", "-pix_fmt", "yuv420p", f"{tmp}/a.mp4"], check=True)
+            def go(case):
+                n, more = case
+                with open(f"{tmp}/{n}.json", "w") as f:
+                    json.dump({"look": "pov", "src": "a.mp4", "bar": 240, "keep": 1680, "pov": ["A", "B"], "title": "T", "segs": [[0, 1.5]], "caps": [], **more}, f)
+                r = subprocess.run([sys.executable, os.path.join(SKILL, "pov_style.py"), f"{tmp}/{n}.json", f"{tmp}/{n}-o.mp4"], capture_output=True, text=True)
+                b = subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.7", "-i", f"{tmp}/{n}-o.mp4", "-frames:v", "1", "-vf", "scale=108:192:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+                dot = lambda x, y: "none" if max(p := b[(y // 10 * 108 + x // 10) * 3:][:3]) < 40 else "rgb"[p.index(max(p))]
+                return n, r.stderr, [dot(*p) for p in ((540, 1080), (300, 1080), (240, 1080), (540, 700), (540, 600), (1000, 1800))]
+            cases = {"half": ({"vid_z": 0.5}, ["r", "r", "none", "r", "none", "none"]),                                # 270-810 across, 660-1500 down
+                     "moved": ({"vid_z": 0.5, "vid_x": 260, "vid_y": 420}, ["r", "none", "none", "none", "none", "r"]),
+                     "big": ({"vid_z": 2, "vid_x": 9999, "vid_y": -9999}, ["none"] * 6),                               # 200 pixels stay on the screen
+                     "zoomed": ({"vid_z": 0.5, "zooms": [[0, 1.5, 1.5]]}, ["r", "r", "r", "r", "r", "none"]),
+                     "own": ({"vid_z": 0.5, "media": [[0, 1.5, "clip:a.mp4", 540, 1080, 200, 1, 2.2]]}, ["b", "r", "none", "r", "none", "none"])}
+            with ThreadPoolExecutor(3) as pool:
+                for n, err, dots in pool.map(go, [(n, c[0]) for n, c in cases.items()]):
+                    self.assertEqual((err, dots), ("", cases[n][1]), n)
+
     def test_media_is_rendered_where_and_when_it_should(self):
         run = subprocess.run
         with tempfile.TemporaryDirectory() as tmp:

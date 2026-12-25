@@ -22,10 +22,12 @@ Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point o
 "graphics": [[start, end, kind, text, middle x, middle y, size, "RRGGBB"]]: motion graphics; kind is one of GRAPHICS, lines of text end in \\n.
   title: big lines, the last one in colour. list: a heading and things that get ticked off. counter: the number in line 1 counts up. name: a name tag. progress: a bar that fills.
 "vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
+"vid_z": size of the picture, 0.3-3 (1 = as it was), around its middle; what does not fit is cut off, black where it does not reach.
+A "media" name that starts with "clip:" is a video next to the job (or in ../source) instead of one from the media folder.
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
 """
-import difflib, json, math, os, re, shutil, subprocess, sys
+import difflib, functools, json, math, os, re, shutil, subprocess, sys
 
 from clip_tools import load_words
 import font_info
@@ -378,9 +380,14 @@ def keep_of(job):
     return job.get("keep", 1920 if job.get("look") in PICTURED else KEEP) if bar_of(job) else 1920
 
 
+def size_of(job):
+    return 1 if job.get("cam") else min(max(job.get("vid_z", 1), 0.3), 3)
+
+
 def slide_of(job):
     """How far to the right the picture is moved, by the same rules as move_of()."""
-    return 0 if job.get("cam") else round(min(max(job.get("vid_x", 0), -880), 880) / 2) * 2
+    most = 340 + 540 * size_of(job)
+    return 0 if job.get("cam") else round(min(max(job.get("vid_x", 0), -most), most) / 2) * 2
 
 
 def media():
@@ -392,15 +399,36 @@ def media():
         return {}
 
 
+def footage(name):
+    """Where a picture or video over the clip is."""
+    return name[5:] if name.startswith("clip:") else MEDIA + name
+
+
+@functools.lru_cache(256)
+def measured(file, changed):
+    r = json.loads(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", file], capture_output=True, text=True, check=True).stdout)
+    size = next(s for s in r["streams"] if s["codec_type"] == "video")
+    return {"w": size["width"], "h": size["height"], "secs": float(r["format"]["duration"]), "sound": any(s["codec_type"] == "audio" for s in r["streams"])}
+
+
+def known_media(job):
+    """media(), and what the job uses from its own folder."""
+    own = {m[2] for m in job.get("media", []) if m[2].startswith("clip:")}
+    return {**media(), **{n: measured(os.path.abspath(footage(n)), os.path.getmtime(footage(n))) for n in own}}
+
+
 def overlays(job, first, last, done):
     """(ffmpeg inputs, filters) that lay "media" over [last], ending in [done]. An item is [start, end, name, middle x, middle y, width, volume, offset];
     a video that is shown longer than it lasts starts over."""
-    inputs, f, segs, known, rows = [], "", play(job), media(), job.get("media", [])
+    inputs, f, segs, known, rows = [], "", play(job), known_media(job), job.get("media", [])
     for k, (a, b, name, x, y, w, _, off) in enumerate(rows):
         t0, t1, m = out_time(segs, a), out_time(segs, b), known[name]
         w, h, out = round(w / 2) * 2, round(w * m["h"] / m["w"] / 2) * 2, done if k == len(rows) - 1 else f"m{k}"
         off = off % m["secs"] if m["secs"] else 0
-        inputs += [*(["-stream_loop", "-1"] if m["secs"] else ["-loop", "1", "-framerate", "30"]), "-t", f"{off + t1 - t0 + 0.1:.3f}", "-i", MEDIA + name]
+        seek = []
+        if name.startswith("clip:") and off + t1 - t0 <= m["secs"]:   # these can be hours long: start reading at the right place
+            seek, off = ["-ss", f"{off:.3f}"], 0
+        inputs += seek + [*([] if seek else ["-stream_loop", "-1"] if m["secs"] else ["-loop", "1", "-framerate", "30"]), "-t", f"{off + t1 - t0 + 0.1:.3f}", "-i", footage(name)]
         f += (f"[{first + k}:v]trim={off:.3f},setpts=PTS-STARTPTS+{t0:.3f}/TB,scale={w}:{max(h, 2)}:flags=lanczos,setsar=1[q{first + k}];"
               f"[{last}][q{first + k}]overlay={round(x - w / 2)}:{round(y - h / 2)}:eof_action=pass:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'[{out}];")
         last = out
@@ -410,15 +438,20 @@ def overlays(job, first, last, done):
 def move_of(job):
     """How far down the picture is moved: whole even pixels, and at least 200 rows of it stay on the screen."""
     top, keep = bar_of(job), keep_of(job)
-    return 0 if job.get("cam") else round(min(max(job.get("vid_y", 0), 200 - keep), 1720 - top) / 2) * 2
+    grown = keep * (size_of(job) - 1) / 2
+    return 0 if job.get("cam") else round(min(max(job.get("vid_y", 0), 200 - keep - grown), 1720 - top + grown) / 2) * 2
 
 
 def close_up(job, zoom):
-    """Where the left top corner of the whole picture is on the screen during a zoom. It always fills the screen when it is big enough."""
-    top, z = bar_of(job), zoom[2]
+    """Where the left top corner of the whole picture is on the screen during a zoom (or None). A zoom always fills the screen when it is big enough."""
+    top, z = bar_of(job), size_of(job) * (zoom[2] if zoom else 1)
     room, w, h = 1920 - top, 1080 * z, keep_of(job) * z
-    left, up = ((1080 - w) * zoom[3], (room - h) * zoom[4]) if len(zoom) > 4 else (slide_of(job) + (1080 - w) / 2, move_of(job) + (keep_of(job) - h) / 2)
-    return min(max(left, 1080 - w), 0), top + min(max(up, min(0, room - h)), max(0, room - h))
+    left, up = ((1080 - w) * zoom[3], (room - h) * zoom[4]) if zoom and len(zoom) > 4 else (slide_of(job) + (1080 - w) / 2, move_of(job) + (keep_of(job) - h) / 2)
+    if zoom and w >= 1080:
+        left = min(max(left, 1080 - w), 0)
+    if zoom and (h >= room or size_of(job) == 1):
+        up = min(max(up, min(0, room - h)), max(0, room - h))
+    return left, top + up
 
 
 def grey(job):
@@ -461,12 +494,14 @@ def sounds(job, first):
     Length: how long it is heard (None = to its end); one that is longer than its file starts over. Offset: seconds of the file.
     Speed 0.5 = twice as slow, and deeper, like a tape."""
     rows = [(SFX_DIR + SFX[s[1]][0], *SFX[s[1]][1:], s) for s in job.get("sfx", [])] + [(MUSIC + s[1], 0, 1, s) for s in job.get("music", [])]
-    inputs, f, segs, known = [], "", play(job), media() if job.get("media") else {}
-    rows += [(MEDIA + m[2], 0, 1, [m[0], m[2], m[6], out_time(segs, m[1]) - out_time(segs, m[0]), m[7] % known[m[2]]["secs"]]) for m in job.get("media", []) if known[m[2]]["sound"] and m[6]]
+    inputs, f, segs, known = [], "", play(job), known_media(job) if job.get("media") else {}
+    rows += [(footage(m[2]), 0, 1, [m[0], m[2], m[6], out_time(segs, m[1]) - out_time(segs, m[0]), m[7] % known[m[2]]["secs"]]) for m in job.get("media", []) if known[m[2]]["sound"] and m[6]]
     for k, (file, lead, vol, s) in enumerate(rows):
         gain, length, offset, rate = [*s[2:], *(1, None, 0, 1)[len(s) - 2:]]
         tape = f"aresample=48000,asetrate={round(48000 * rate)}," if rate != 1 else ""
         cut = f"aloop=loop=-1:size=2147483647,atrim={offset}:{offset + length * rate:.3f},asetpts=PTS-STARTPTS,{tape}afade=t=out:st={max(length - 0.04, 0):.3f}:d=0.04," if length else tape
+        if str(s[1]).startswith("clip:") and offset + length <= known[s[1]]["secs"]:
+            inputs, offset = inputs + ["-ss", f"{offset:.3f}", "-t", f"{length + 0.1:.3f}"], 0
         inputs += ["-i", file]
         f += f"[{first + k}:a]atrim={lead},asetpts=PTS-STARTPTS,{cut}aresample=48000,volume={vol * gain:.3f},adelay={round(out_time(segs, s[0]) * 1000)}:all=1[s{k}];"
     return inputs, f + "[voice]" + "".join(f"[s{k}]" for k in range(len(rows))) + f"amix=inputs={len(rows) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[a]"
@@ -516,11 +551,13 @@ def main(jobfile, out, sound_only=False):
             up, down, slide = max(-move, 0), max(move, 0), slide_of(job)
             shift = f",crop={1080 - abs(slide)}:{min(keep - up, 1920 - top - down)}:{max(-slide, 0)}:{up}" if move or slide or keep > 1920 - top else ""
             for n, s, e, z, name in bits:
-                if z > 1:
-                    x, y = close_up(job, next(q for q in job["zooms"] if q[0] <= s < q[1]))
+                if i < len(job["segs"]) and (z > 1 or size_of(job) != 1):
+                    x, y = close_up(job, next((q for q in job.get("zooms", []) if q[0] <= s < q[1]), None))
+                    z *= size_of(job)
                     low, cy = max(y, top), max(top - y, 0) / z   # low: where it starts on the screen
-                    high = round(min(y + keep * z, 1920) - low)
-                    view = f"{whole},crop={even([-x / z, cy, 1080 / z, high / z])},scale=1080:{high // 2 * 2}:flags=lanczos,pad=1080:1920:0:{round(low)}:black"
+                    high, left = round(min(y + keep * z, 1920) - low), round(max(x, 0) / 2) * 2
+                    wide = min(round((min(x + 1080 * z, 1080) - left) / 2) * 2, 1080 - left)
+                    view = f"{whole},crop={even([max(-x, 0) / z, cy, wide / z, high / z])},scale={wide}:{high // 2 * 2}:flags=lanczos,pad=1080:1920:{left}:{round(low)}:black"
                 else:
                     view = f"{whole or f',crop=1080:{keep}:0:0'}{shift},pad=1080:1920:{max(slide, 0)}:{top + down}:black" if i < len(job["segs"]) else ""
                 f += f"[0:v]trim={s}:{e},setpts=PTS-STARTPTS{pace(s, e)}{view},setsar=1[{name}];"
