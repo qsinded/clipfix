@@ -18,6 +18,10 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--go);vertical-alig
 #clip{flex:1 1 180px;min-width:0;max-width:460px}.push{margin-left:auto}
 .main{background:var(--go);color:#1a1500;border-color:var(--go);font-weight:600}.main:hover:not(:disabled){background:#ffdf73}
 #stage{grid-area:see;border-left:1px solid var(--line);padding:12px;display:flex;flex-direction:column;gap:8px;min-height:0;align-items:center}
+#hands{position:fixed;inset:0;pointer-events:none;z-index:5;overflow:hidden}#hands>*{position:absolute;left:0;top:0;opacity:0;transition:transform .45s cubic-bezier(.3,.8,.3,1),width .45s,height .45s,opacity .25s}#hands>.on{opacity:1}
+.hand svg{display:block;width:18px;height:18px;filter:drop-shadow(0 1px 2px #000)}.hand b{position:absolute;left:14px;top:15px;padding:1px 8px;border-radius:5px;background:var(--go);color:#1a1500;font-size:13px;font-weight:600;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}.hand.flip b{left:auto;right:4px}.hand.up b{top:-24px}
+.grip{border:2px solid var(--go);border-radius:4px;box-shadow:0 0 0 1px #0008,0 0 14px #ffd23f66}.grip.gone{border-color:var(--bad);box-shadow:0 0 14px #ff8b7a88}@media (prefers-reduced-motion:reduce){#hands>*{transition:none}}
+#badge{position:absolute;right:8px;bottom:8px;padding:2px 10px;border-radius:6px;background:#000c;color:#fff;font-size:13px;pointer-events:none}#badge::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff5a4a;margin-right:7px}
 #screen{position:relative;flex:0 1 auto;width:100%;min-height:0;aspect-ratio:9/16}
 #screen canvas,#screen img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:6px}
 #play{min-width:76px}.mid{display:flex;gap:8px;align-items:center;flex-wrap:wrap;width:100%}#clock{font-variant-numeric:tabular-nums;flex:1 0 104px;text-align:center}
@@ -100,7 +104,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <p id="need" class="warn" hidden></p><button class="main" id="begin">Find moments</button> <button id="firstchat">Start a chat with Claude</button><p id="msg2" role="status"></p></section>
 <main>
 <section id="stage" aria-label="Preview">
-  <div id="screen"><canvas id="cv" width="1080" height="1920" role="img" aria-label="Preview of the clip"></canvas><img id="exact" alt="Exact frame" draggable="false" hidden></div>
+  <div id="screen"><canvas id="cv" width="1080" height="1920" role="img" aria-label="Preview of the clip"></canvas><img id="exact" alt="Exact frame" draggable="false" hidden><div id="badge" aria-hidden="true" hidden></div></div>
   <div class="mid"><button id="play" aria-keyshortcuts="Space">Play</button><span id="clock"></span><button id="frame" title="Render this one moment exactly as the finished clip will look">Exact frame</button></div>
   <div id="msg" role="status"></div>
 </section>
@@ -326,7 +330,7 @@ function show(d) {
 const isChat = name => name.startsWith('chat:')
 function placeholder() { $('say').placeholder = document.body.classList.contains('talking') ? 'Tell Claude what you want to make. For example: “Make a clip from my newest Roblox recording” or paste a video link and say what you like about it.' : HINT }
 function openChat(id) {   // a chat without a clip: only the conversation is on screen
-  pause(); seen = job = null; clip = id; sel = null; past = []; future = []; heard = 0
+  pause(); handsOff(); seen = job = null; clip = id; sel = null; past = []; future = []; heard = 0
   if (![...$('clip').options].some(o => o.value == id)) $('clip').prepend(new Option('New chat', id))
   $('clip').value = id; $('log').replaceChildren(); $('undoall').hidden = true
   document.body.classList.add('talking'); placeholder(); say(''); $('say').focus(); listen(true)
@@ -337,7 +341,7 @@ async function open(name, fresh) {
   say('Opening…')
   const d = await api(`/api/open?clip=${encodeURIComponent(name)}${fresh ? '&fresh=1' : ''}`)
   if (fresh) return edit(() => { job = d.job })
-  if (clip != name) { heard = 0; $('log').replaceChildren(); $('undoall').hidden = true }
+  if (clip != name) { heard = 0; $('log').replaceChildren(); $('undoall').hidden = true; handsOff() }
   document.body.classList.remove('talking'); placeholder()
   clip = name; sel = null; past = []; future = []; extra = {}; held = 0; zoomed = 1
   $('exact').hidden = true
@@ -1752,13 +1756,17 @@ async function listen(old = false) {
     if (mine != ear) return
     const was = live
     let r
-    try { r = await api(`/api/live?clip=${encodeURIComponent(file)}&since=${heard}`) } catch { if (live) say('Clip Fixer stopped. Open it again.', true); live = false; break }
+    try { r = await api(`/api/live?clip=${encodeURIComponent(file)}&since=${heard}`) } catch { if (live) say('Clip Fixer stopped. Open it again.', true); live = false; $('badge').hidden = true; break }
     if (mine != ear) return
-    if (r.moved) { await clipList(r.moved); return open(r.moved).catch(e => say(e.message, true)) }   // the chat has its clip now
+    if (r.moved) { await clipList(r.moved); return open(r.moved).then(buildUp).catch(e => say(e.message, true)) }   // the chat has its clip now
     heard = r.n; live = r.running
-    for (const e of r.events) hear(e, old)
+    const todo = []
+    for (const e of r.events) { if (e.kind == 'edit' && !old) todo.push(changed(job, e)); hear(e, old) }
     if (r.view && !old) show(r.view)
-    if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
+    if (r.eyes && r.eyes[0] != eyes && !old) todo.unshift({look: r.eyes[1]})
+    eyes = r.eyes?.[0] ?? 0
+    acts.push(...todo); perform()
+    $('badge').hidden = !live; $('badge').textContent = live ? r.step == 'Editing' ? 'Claude is editing' : 'Claude: ' + r.step.toLowerCase() : ''
     $('send').hidden = $('redoedit').disabled = $('sendasks').disabled = live; $('stop').hidden = !live; $('say').disabled = live
     if (live) say(r.step + '…', false, Math.round(Date.now() / 1000 - r.started) + 's')
     else if (was || first) $('send').disabled = false
@@ -1770,6 +1778,78 @@ async function listen(old = false) {
     terminal = r.terminal.n
     await new Promise(ok => setTimeout(ok, live ? 400 : 1200))
   }
+}
+// ---- watching Claude work: a cursor goes to each change on the timeline and in the preview. Only drawn on top: the clip itself has the edit already
+const acts = [], hands = document.createElement('div'), calm = matchMedia('(prefers-reduced-motion:reduce)')
+let eyes = 0, acting = false
+hands.id = 'hands'; hands.ariaHidden = 'true'
+hands.innerHTML = ['tl', 'cv'].map(k => `<div class="grip" data-on="${k}"></div><div class="hand" data-on="${k}"><svg viewBox="0 0 18 18"><path d="M2 1l13 6-6 2-3 6z" fill="#ffd23f" stroke="#1a1500"/></svg><b></b></div>`).join('')
+document.body.append(hands)
+const [tlGrip, tlHand, cvGrip, cvHand] = hands.children
+const rest = ms => new Promise(ok => setTimeout(ok, ms))
+function handsOff() { acts.length = 0; for (const e of hands.children) e.classList.remove('on') }
+const LISTS = Object.keys(ROWS)
+function changed(was, e) {   // what this edit made or changed, and where the things it took away were
+  const left = r => { const all = (was[r] || []).map(x => JSON.stringify(x)); return x => { const i = all.indexOf(x); if (i < 0) return true; all[i] = null } }
+  const made = LISTS.flatMap(row => Array.isArray(e.job[row]) ? e.job[row].map(x => JSON.stringify(x)).filter(left(row)).map(it => ({row, it})) : [])
+  const gone = made.length ? null : LISTS.flatMap(row => Array.isArray(was[row]) ? was[row].map((x, i) => [JSON.stringify(x), i]).filter(([x]) => !(e.job[row] || []).some(y => JSON.stringify(y) == x)).map(([, i]) => tlRect(row, i)) : []).find(Boolean)
+  return {what: e.what, at: e.at, made, gone, bar: JSON.stringify(was.pov) != JSON.stringify(e.job.pov)}
+}
+function tlRect(row, i) {   // the part of it that is in sight
+  const e = document.querySelector(`[data-key="tl.${row}.${i}"]`), r = e?.getBoundingClientRect(), b = $('tlbox').getBoundingClientRect()
+  if (!r) return
+  const x = Math.max(r.left, b.left), z = Math.min(r.right, b.right)
+  return z > x ? {x, y: r.top, w: Math.max(z - x, 8), h: r.height} : null
+}
+function cvRect(row, i, bar) {   // where it is in the picture: nothing for sounds and notes
+  if (['sfx', 'music', 'vol', 'asks', 'notes'].includes(row)) return
+  const r = $('cv').getBoundingClientRect(), k = Math.min(r.width / 1080, r.height / 1920); if (!k) return
+  let x = 540, y = 960, w = 1060, h = 1900
+  if (row == 'caps') { const b = capMid(i); if (!b) return; [x, y, w, h] = [b.x, b.seen, Math.min(b.wide + 40, 1060), b.half * 2 + 30] }
+  else if (row == 'media') { [x, y, w] = mediaBox(i); h = mediaHigh(i, w) }
+  else if (row == 'graphics') { const g = job.graphics[i]; [w, h] = seen.graphics[i] || [300, 120]; [x, y] = [g[4], g[5]] }
+  else if (row == 'marks') { [x, y] = job.marks[i].slice(2, 4); w = h = 240 }
+  else if (bar) { if (!seen.bar) return; y = seen.bar / 2; h = seen.bar }
+  const x0 = Math.max(x - w / 2, 0), y0 = Math.max(y - h / 2, 0), x1 = Math.min(x + w / 2, 1080), y1 = Math.min(y + h / 2, 1920)
+  return {x: r.left + (r.width - 1080 * k) / 2 + x0 * k, y: r.top + (r.height - 1920 * k) / 2 + y0 * k, w: (x1 - x0) * k, h: (y1 - y0) * k}
+}
+function handTo(hand, grip, r, what, gone) {
+  hand.classList.toggle('on', !!r); grip?.classList.toggle('on', !!r)
+  if (!r) return
+  hand.lastChild.textContent = what; hand.classList.toggle('flip', r.x + r.w / 2 > innerWidth - 280); hand.classList.toggle('up', r.y + r.h / 2 > innerHeight - 45)
+  hand.style.transform = `translate(${r.x + r.w / 2}px,${r.y + r.h * (r.h > 400 ? .2 : .5)}px)`
+  if (grip) { grip.classList.toggle('gone', !!gone); Object.assign(grip.style, {transform: `translate(${r.x}px,${r.y}px)`, width: r.w + 'px', height: r.h + 'px'}) }
+}
+const atTime = o => { const t = $('tl').getBoundingClientRect(), b = $('tlbox').getBoundingClientRect(); return t.width && {x: Math.min(Math.max(t.left + o / total() * t.width, b.left), b.right), y: t.top + 40, w: 1, h: 20} }
+async function perform() {
+  if (acting) return
+  acting = true
+  try {
+    for (let a; a = acts.shift();) {
+      if (!seen) continue
+      const quick = acts.length > 2
+      if (a.look) {
+        tlGrip.classList.remove('on'); handTo(cvHand, cvGrip, null)
+        for (const o of a.look) { if (acts.length || !seen) break; handTo(tlHand, null, atTime(o), 'Looking'); await rest(300) }
+        continue
+      }
+      const free = !playing && !pressed && Date.now() - typed > 5000   // never move the yellow line under the user's hands
+      if (free && a.at != null) { seek(a.at + .15); await rest(60) }   // the timeline scrolls along
+      if (!seen) continue
+      const it = a.made.find(m => m.row != 'segs') || a.made[0], i = it ? (job[it.row] || []).findIndex(x => JSON.stringify(x) == it.it) : -1
+      const spot = a.gone || (i >= 0 && tlRect(it.row, i)), whole = !it && !a.gone
+      handTo(tlHand, tlGrip, spot || (a.at != null && atTime(a.at)), a.what, a.gone)
+      if (!spot) tlGrip.classList.remove('on')
+      handTo(cvHand, cvGrip, free && (i >= 0 || whole) ? cvRect(it?.row, i, a.bar) : null, a.what)
+      if (i >= 0 && !calm.matches) document.querySelector(`[data-key="tl.${it.row}.${i}"]`)?.animate([{transform: 'scale(.2)', filter: 'brightness(3)'}, {transform: 'none', filter: 'none'}], {duration: 450, easing: 'ease-out'})
+      await rest(quick ? 350 : 1100)
+    }
+  } finally { acting = false }
+  for (const e of hands.children) if (!live || e.matches('.grip') || e == cvHand) e.classList.remove('on')
+}
+function buildUp() {   // a new clip: its pieces come in from left to right
+  if (calm.matches) return
+  for (const e of document.querySelectorAll('#tl .it')) e.animate([{opacity: 0, transform: 'translateY(-14px) scale(.6)'}, {opacity: 1, transform: 'none'}], {duration: 350, delay: parseFloat(e.style.left) * 18, fill: 'backwards', easing: 'ease-out'})
 }
 function hear(e, old) {
   const log = $('log'), add = (tag, cls, txt) => { const x = document.createElement(tag); x.className = cls; x.textContent = txt; log.append(x); log.scrollTop = log.scrollHeight; return x }

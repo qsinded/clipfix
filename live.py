@@ -275,7 +275,9 @@ def apply(job, ids, q, heard=()):
                 job[row], ids[row] = [x for _, x in left], [i for i, _ in left]
         if "guests" in job:
             job["guests"] = guests
-        job["segs"] = [list(s) for s in new]
+        at = sorted({s[1] for s in job["segs"]})   # slicing joined the pieces that touch: the cuts stay where they were
+        edges = [[x, *(t for t in at if x + 0.05 < t < y - 0.05), y] for x, y in new]
+        job["segs"] = [list(s) for e in edges for s in zip(e, e[1:])]
         return f"Cut out {b - a:.1f} s", max(a - 0.5, 0)
 
     if kind == "bar" and "on" in q and not q.get("lines"):
@@ -686,10 +688,10 @@ def use(me, tool, q):
     if tool == "render" and me.get("terminal"):
         return [{"type": "text", "text": finished(me, q)}]
     if tool == "look":
-        me["step"] = "Looking at the footage"
+        me.update(step="Looking at the footage", eyes=[me.get("eyes", [0])[0] + 1, q["times"][:12]])   # the page shows where Claude looks
         return picture(sheet(job, me["path"], q["times"][:12]))
     if tool == "result":
-        me["step"] = "Checking the result"
+        me.update(step="Checking the result", eyes=[me.get("eyes", [0])[0] + 1, [float(q["time"])]])
         return picture(shrink(app.exact_frame(job, me["path"], float(q["time"])), 540))
     if tool == "style":
         me["step"] = "Working on a template"
@@ -974,7 +976,7 @@ def status(clip, since):
         new = events[since:]
         out = {"running": bool(me), "n": len(events), "events": new, "terminal": shown}
         if me:
-            out.update(step=me["step"], started=me["started"])
+            out.update(step=me["step"], started=me["started"], eyes=me.get("eyes"))
         if any(e["kind"] == "edit" for e in new):
             out["view"] = views[clip]
         return out

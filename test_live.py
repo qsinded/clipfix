@@ -45,6 +45,11 @@ class Edits(unittest.TestCase):
         self.do("zoom", id=self.ids["zooms"][0], amount=1.5)
         self.assertEqual(self.job["zooms"], [[19, 31, 1.5, 0.5, 1]])
 
+    def test_a_trim_keeps_the_other_cuts(self):
+        self.job["segs"] = [[10, 13], [13, 20], [30, 34], [34, 40]]
+        self.do("trim", start=5, end=6)
+        self.assertEqual(self.job["segs"], [[10, 13], [13, 15], [16, 20], [30, 34], [34, 40]])
+
     def test_graphics_can_be_added_changed_and_cut(self):
         self.do("overlay", start=2, end=5, name="list", lines=[{"text": "TO DO"}, {"text": "roll"}])
         self.assertEqual(self.job["graphics"], [[12, 15, "list", "TO DO\nroll", 540, 760, 1, "FFD23F"]])
