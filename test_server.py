@@ -244,6 +244,17 @@ class Frames(unittest.TestCase):
                     server.check(item(f), plain)
             self.assertEqual(server.shots_of({"src": "a.mp4", "cam": [0, 0, 9, 9]}, path), [])
 
+    def test_places_of_shots(self):
+        good = job(frames=[[0, 5, 540, 800, 1920, 0, 1], [5, 30, 700.5, 800, 3360, 0.1, 0.7]])
+        server.check(good, good)
+        for f in ([0, 5, 540, 800, 1920, 0], [5, 5, 540, 800, 1920, 0, 1], [0, 5, 540, 800, 100, 0, 1], [0, 5, 540, 800, 1920, 0.5, 0.5], [0, 5, 540, "1", 1920, 0, 1], [0, 5, 99999, 800, 1920, 0, 1]):
+            with self.assertRaises(ValueError):
+                server.check(job(frames=[f]), good)
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            server.check(job(frames=[[0, 5, 540, 800, 1920, 0, 1], [4, 6, 540, 800, 1920, 0, 1]]), good)
+        with self.assertRaisesRegex(ValueError, "open it again"):   # a window from before the clip had its whole footage
+            server.check(job(), good)
+
     def test_no_function_of_the_page_replaces_another(self):   # a second function with the same name silently wins: once it stopped all sound
         with open(os.path.join(os.path.dirname(os.path.abspath(server.__file__)), "index.html"), encoding="utf8") as f:
             names = re.findall(r"^(?:async )?function (\w+)|^(?:const|let) (\w+) =", f.read(), re.M)

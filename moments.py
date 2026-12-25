@@ -298,13 +298,26 @@ def open_at(link, first, last, folder):
         return glob.glob(os.path.join(folder, "raw.*")), ()
 
 
-def crop_x(x):
-    """ffmpeg's crop position: one place (0 left, 1 right), or [[second, place], ...] where the picture jumps to another place on a cut."""
-    steps = sorted(x) if isinstance(x, list) else [[0, x]]
-    out = str(steps[0][1])
-    for t, place in steps[1:]:
-        out = f"if(gte(t,{t:.3f}),{place},{out})"
-    return f"'(iw-ow)*({out})'"
+def frames_of(place, width, height, picture, top, length):
+    """Where the wide footage is on the screen so that it fills `picture` rows from `top` down ("frames" in pov_style.py). Nothing is cut out of the file.
+    place: 0 left, 1 right, or [[second, place], ...] where the picture jumps to another place on a cut."""
+    steps = sorted(place) if isinstance(place, list) else [[0, place]]
+    big = max(1080 / width, picture / height)
+    wide, hidden = width * big, max(1 - picture / (height * big), 0) / 2
+    starts = [0, *(round(t, 3) for t, _ in steps[1:]), round(length + 1, 3)]
+    return [[a, b, round(540 + (wide - 1080) * (0.5 - x), 1), top + picture / 2, round(wide, 1), round(hidden, 4), round(1 - hidden, 4)] for a, b, (_, x) in zip(starts, starts[1:], steps) if b > a]
+
+
+def on_cuts(frames, cuts):
+    """Places that change exactly where the camera cuts: a single picture too early or late would be seen as a jump. An edge without a found cut moves like the one before it."""
+    edges, shift = [f[0] for f in frames[1:]], 0
+    for i, t in enumerate(edges):
+        near = min(cuts, key=lambda c: abs(c - t), default=-9)
+        if abs(near - t) < 0.1:
+            shift = near - 0.005 - t
+        edges[i] = round(t + shift, 3)
+    starts, ends = [frames[0][0], *edges], [*edges, frames[-1][1]]
+    return [[a, b, *f[2:]] for a, b, f in zip(starts, ends, frames) if b > a]
 
 
 def bars_of(video, seek):
@@ -355,6 +368,8 @@ def draft(s, m, look, plain=None):
         name = free_name(work, name)
         path = os.path.join(work, name + ".json")
     first, last = max(m["start"] - BEFORE, s["from"]), min(m["end"] + AFTER, s["to"])
+    spread = None   # [place, rows of the picture, where it starts]: the whole wide picture is kept, the job says which part shows
+    whole = "scale='trunc(min(1920,iw)/2)*2':-2:flags=lanczos"
     with tempfile.TemporaryDirectory(dir=work, prefix="new-") as tmp:
         step("Downloading the moment")
         sources, seek = open_at(s["link"], first, last, tmp)
@@ -366,11 +381,12 @@ def draft(s, m, look, plain=None):
             place = plain["x"] if plain else 0.5
             place = [[t - first, x] for t, x in place] if isinstance(place, list) else place
             size = (1080, 1680 if tpl.get("turn") else 1920)   # with a turn the picture hangs under the white bar, else it is in the middle
-            shape = f"{bars_of(sources[0], seek)}scale=1080:{picture}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{picture}:{crop_x(place)}:0,pad=1080:{size[1]}:0:{0 if tpl.get('turn') else -1}"
+            spread, shape = [place, picture, 240 if tpl.get("turn") else (1920 - picture) // 2], bars_of(sources[0], seek) + whole
         elif height > width:
             size, shape = (1080, 1920), "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
         elif plain:
-            size, shape = (1080, 1680), f"crop=iw:ih-{plain['top']}:0:{plain['top']},scale=1080:1680:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1680:(iw-1080)*{plain['x']}"
+            size, shape = (1080, 1680), f"crop=iw:ih-{plain['top']}:0:{plain['top']},{whole}"
+            spread = [plain["x"], 1680, 240]
         else:   # the renderers expect a 16:9 picture
             height = min(height, 1080) // 2 * 2
             width = round(height * 16 / 9 / 2) * 2
@@ -415,6 +431,11 @@ def draft(s, m, look, plain=None):
             job.update(bar=240, keep=1680, cap_y=tpl["cap_y"])
             if d.get("turn"):
                 add_turn(job, a, b, tpl, app.music())
+        if spread:
+            made = pov_style.measured(clip, os.path.getmtime(clip))
+            job["frames"] = frames_of(spread[0], made["w"], made["h"], *spread[1:], length)
+            if len(job["frames"]) > 1:
+                job["frames"] = on_cuts(job["frames"], app.shots(clip, os.path.getmtime(clip)))
         with open(os.path.join(tmp, name + ".words.json"), "w", encoding="utf8") as f:
             json.dump({"segments": [{"start": a, "end": b, "text": w, "words": [{"start": a, "end": b, "word": w}]} for a, b, w in words]}, f, ensure_ascii=False)
         trial = os.path.join(tmp, name + ".json")

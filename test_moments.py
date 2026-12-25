@@ -68,8 +68,10 @@ class Pure(unittest.TestCase):
         self.assertNotIn("music", j)
 
     def test_the_picture_follows_the_cuts(self):
-        self.assertEqual(moments.crop_x(0.5), "'(iw-ow)*(0.5)'")
-        self.assertEqual(moments.crop_x([[4, 0.2], [0, 0.5]]), "'(iw-ow)*(if(gte(t,4.000),0.2,0.5))'")
+        self.assertEqual(moments.frames_of(0.5, 1920, 1080, 1080, 420, 9), [[0, 10, 540, 960, 1920, 0, 1]])
+        self.assertEqual(moments.frames_of(0, 1080, 1920, 1080, 240, 9), [[0, 10, 540, 780, 1080, 0.2188, 0.7812]])   # taller than the picture: rows are hidden
+        self.assertEqual(moments.frames_of([[4, 0], [0, 1]], 1920, 1080, 1080, 420, 9), [[0, 4, 120, 960, 1920, 0, 1], [4, 10, 960, 960, 1920, 0, 1]])
+        self.assertEqual(moments.on_cuts([[0, 2, 1], [2, 3, 2], [3, 4, 3], [4, 9, 4]], [2.04, 7, 4]), [[0, 2.035, 1], [2.035, 3.035, 2], [3.035, 3.995, 3], [3.995, 9, 4]])
 
     def test_heard_words_become_short_captions(self):
         words = [(i * 0.3, i * 0.3 + 0.2, w) for i, w in enumerate("What's for dinner? one two three four five six seven".split())] + [(9, 9.2, "Oh")]

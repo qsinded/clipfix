@@ -196,6 +196,30 @@ class Styles(unittest.TestCase):
                 for n, err, dots in pool.map(go, [(n, c[0]) for n, c in cases.items()]):
                     self.assertEqual((err, dots), ("", cases[n][1]), n)
 
+    def test_every_shot_of_wide_footage_has_its_own_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # three pictures next to each other (red, green, blue), 640 wide each; the lowest 270 rows are white
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=640x1080:d=3:r=30[a];color=lime:s=640x1080:d=3:r=30[b];color=blue:s=640x1080:d=3:r=30[c];[a][b][c]hstack=3,drawbox=y=810:h=270:c=white:t=fill",
+                            "-f", "lavfi", "-i", "anullsrc=d=3", "-pix_fmt", "yuv420p", f"{tmp}/a.mp4"], check=True)
+            def go(frames, zooms=()):
+                n = str(abs(hash(str((frames, zooms)))))
+                with open(f"{tmp}/{n}.json", "w") as f:
+                    json.dump({"look": "pov", "src": "a.mp4", "bar": 240, "pov": ["A", "B"], "title": "T", "segs": [[0, 1], [1, 2.5]], "caps": [], "frames": frames, "zooms": list(zooms)}, f)
+                r = subprocess.run([sys.executable, os.path.join(SKILL, "pov_style.py"), f"{tmp}/{n}.json", f"{tmp}/{n}-o.mp4"], capture_output=True, text=True)
+                self.assertEqual(r.stderr, "")
+                def at(t, *spots):
+                    b = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", f"{tmp}/{n}-o.mp4", "-frames:v", "1", "-vf", "scale=108:192:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+                    p = [b[(y // 10 * 108 + x // 10) * 3:][:3] for x, y in spots]
+                    return "".join("-" if max(q) < 40 else "w" if min(q) > 150 else "rgb"[q.index(max(q))] for q in p)
+                return at
+            spots = [(50, 600), (540, 600), (1030, 600), (540, 1200), (540, 1500)]
+            at = go([[0, 1, 540, 780, 1920, 0, 1], [1, 2, 1180, 780, 1920, 0, 0.75]])   # the second is moved right and its white rows are hidden
+            self.assertEqual([at(t, *spots) for t in (0.5, 1.5)], ["rgbw-", "-rg--"])
+            self.assertEqual(at(2.2, (50, 400), (540, 400), (1030, 400), (540, 800), (540, 900)), "rgbw-")   # nothing set: the whole picture, as wide as the screen
+            at = go([[0, 2.5, 540, 780, 1080, 0, 1]], [[1, 2.5, 1.5, 0, 0.5]])
+            self.assertEqual(at(0.5, (50, 700), (540, 700), (1030, 700), (540, 460)), "rgb-")
+            self.assertEqual(at(1.7, (50, 1000), (500, 1000), (900, 1000), (540, 460)), "rrg-")   # a zoom aimed at the left
+
     def test_media_is_rendered_where_and_when_it_should(self):
         run = subprocess.run
         with tempfile.TemporaryDirectory() as tmp:

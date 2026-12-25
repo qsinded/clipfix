@@ -148,7 +148,8 @@ def opened(path, fresh=False):
     Done once ("cuts"): pieces the user joined or cut after that stay as they are."""
     job = load(path, fresh)
     if "cuts" not in job:
-        at = shots_of(job, path)
+        at = sorted({*shots_of(job, path), *(f[0] for f in job.get("frames", []))})
+        at = [t for t, before in zip(at, [-1, *at]) if t - before > 0.1]   # a found cut and a known one can be a picture apart
         for a, b in job.pop("segs"):
             edge = [a, *(t for t in at if a + 0.1 < t < b - 0.1), b]
             job.setdefault("segs", []).extend([x, y] for x, y in zip(edge, edge[1:]))
@@ -231,6 +232,12 @@ def check(job, original):
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
     for k, low, high in (("cap_x", 0, 1080), ("vid_x", -2160, 2160), ("vid_z", 0.3, 3)):
         need(k not in job or type(job[k]) in (int, float) and low <= job[k] <= high, "Captions and video must stay on the screen")
+    need(("frames" in job) == ("frames" in original), "This clip was made again with its whole footage. Close Clip Fixer and open it again.")
+    for f in job.get("frames", []):
+        need(len(f) == 7 and all(type(n) in (int, float) for n in f) and 0 <= f[0] < f[1], "The place of a shot must end after it starts")
+        need(abs(f[2]) <= 9000 and abs(f[3]) <= 9000 and 200 <= f[4] <= 6480 and 0 <= f[5] and f[5] + 0.05 <= f[6] <= 1, "A shot must stay on the screen")
+    places = sorted(job.get("frames", []))
+    need(all(a[1] <= b[0] for a, b in zip(places, places[1:])), "Two places of a shot cannot overlap")
     have = pov_style.media() if job.get("media") else {}
     for m in job.get("media", []):
         need(len(m) == 8 and all(type(n) in (int, float) for n in (*m[:2], *m[3:])) and 0 <= m[0] < m[1], "A picture or video must end after it starts")
@@ -376,7 +383,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "vid_z": pov_style.size_of(job), "footage": own_footage(path), "shots": shots_of(job, path), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "vid_z": pov_style.size_of(job), "frames0": read(path).get("frames", []), "footage": own_footage(path), "shots": shots_of(job, path), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def save_style(q):

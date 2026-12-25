@@ -22,6 +22,8 @@ Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point o
 "graphics": [[start, end, kind, text, middle x, middle y, size, "RRGGBB"]]: motion graphics; kind is one of GRAPHICS, lines of text end in \\n.
   title: big lines, the last one in colour. list: a heading and things that get ticked off. counter: the number in line 1 counts up. name: a name tag. progress: a bar that fills.
 "vid_y": pixels the picture is moved down (negative = up), black where it was. Only without "cam"; captions and circles stay where they are.
+"frames": [[start, end, middle x, middle y, width, top, bottom], ...]: src is the whole wide footage, and this is where it is on the screen in each shot (pixels of 1080x1920).
+Top and bottom (0-1) are the rows of it that show; middle y is the middle of those. Never crop footage into the file: what is cut away there can never come back. "vid_x", "vid_y", "vid_z" and "keep" do nothing then.
 "vid_z": size of the picture, 0.3-3 (1 = as it was), around its middle; what does not fit is cut off, black where it does not reach.
 A "media" name that starts with "clip:" is a video next to the job (or in ../source) instead of one from the media folder.
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
@@ -454,6 +456,38 @@ def close_up(job, zoom):
     return left, top + up
 
 
+def frame_at(job, t):
+    """[middle x, middle y, width, top, bottom] of the wide footage at a second of it: as wide as the screen where nothing is set."""
+    size = measured(os.path.abspath(job["src"]), os.path.getmtime(job["src"]))
+    whole = [540, bar_of(job) + 540 * size["h"] / size["w"], 1080, 0, 1]
+    return next((f[2:] for f in job["frames"] if f[0] <= t < f[1]), whole), size
+
+
+def framed(job, t, zoom=None):
+    """A filter that puts the wide footage where its frame says, during a zoom or not. Same sums as closeUp() in the page."""
+    (x, y, w, a, b), size = frame_at(job, t)
+    top, k = bar_of(job), zoom[2] if zoom else 1
+    h = w * size["h"] / size["w"] * (b - a)
+    x, y = min(max(x, 200 - w / 2), 880 + w / 2), min(max(y, top + 100 - h / 2), 1820 + h / 2)
+    left, up, wide, high = x - w / 2, y - h / 2, w * k, h * k
+    if zoom:
+        middle = (max(up, top) + min(up + h, 1920)) / 2
+        inside = up >= top and up + h <= 1920
+        left, up = ((1080 - wide) * zoom[3], top + (1920 - top - high) * zoom[4]) if len(zoom) > 4 else (540 + (left - 540) * k, middle + (up - middle) * k)
+        if wide >= 1080:
+            left = min(max(left, 1080 - wide), 0)
+        if high >= 1920 - top:
+            up = min(max(up, 1920 - high), top)
+        elif inside:
+            up = min(max(up, top), 1920 - high)
+    x0, x1 = (round(min(max(n, 0), 1080) / 2) * 2 for n in (left, left + wide))
+    y0, y1 = (round(min(max(n, top), 1920) / 2) * 2 for n in (up, up + high))
+    sx, sy = size["w"] / wide, size["h"] * (b - a) / high   # pixels of the footage in one of the screen
+    cw, ch = (min(max(round(n / 2) * 2, 2), most // 2 * 2) for n, most in (((x1 - x0) * sx, size["w"]), ((y1 - y0) * sy, size["h"])))
+    cx, cy = min(max(round((x0 - left) * sx), 0), size["w"] - cw), min(max(round(size["h"] * a + (y0 - up) * sy), 0), size["h"] - ch)
+    return f",crop={cw}:{ch}:{cx}:{cy},scale={x1 - x0}:{y1 - y0}:flags=lanczos,pad=1080:1920:{x0}:{y0}:black"
+
+
 def grey(job):
     """Filters that make the picture black and white, with strong contrast and dark corners, during "bw"."""
     segs, on = play(job), {}
@@ -531,7 +565,7 @@ def main(jobfile, out, sound_only=False):
         f += own_audio(job, i, a, b, card)
         if sound_only:
             continue
-        cut = splits(job, a, b) if i < len(job["segs"]) else [(a, b)]
+        cut = splits(job, a, b, *(t for q in job.get("frames", []) for t in q[:2])) if i < len(job["segs"]) else [(a, b)]
         bits = [(f"{i}z{k}" if len(cut) > 1 else str(i), s, e, zoom_at(job, s) if i < len(job["segs"]) else 1, f"v{i}z{k}" if len(cut) > 1 else f"v{i}") for k, (s, e) in enumerate(cut)]
         if cam:
             x, y, w, h = cam
@@ -551,7 +585,9 @@ def main(jobfile, out, sound_only=False):
             up, down, slide = max(-move, 0), max(move, 0), slide_of(job)
             shift = f",crop={1080 - abs(slide)}:{min(keep - up, 1920 - top - down)}:{max(-slide, 0)}:{up}" if move or slide or keep > 1920 - top else ""
             for n, s, e, z, name in bits:
-                if i < len(job["segs"]) and (z > 1 or size_of(job) != 1):
+                if i < len(job["segs"]) and "frames" in job:
+                    view = framed(job, s, next((q for q in job.get("zooms", []) if q[0] <= s < q[1]), None))
+                elif i < len(job["segs"]) and (z > 1 or size_of(job) != 1):
                     x, y = close_up(job, next((q for q in job.get("zooms", []) if q[0] <= s < q[1]), None))
                     z *= size_of(job)
                     low, cy = max(y, top), max(top - y, 0) / z   # low: where it starts on the screen
