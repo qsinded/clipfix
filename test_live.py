@@ -57,6 +57,30 @@ class Edits(unittest.TestCase):
         self.do("trim", start=1.5, end=5.5)
         self.assertEqual((self.job["graphics"], self.ids["graphics"]), ([], []))
 
+    def test_pictures_can_be_added_changed_and_cut(self):
+        known = {"cat.png": {"w": 1080, "h": 1350, "secs": 0, "sound": False}, "dog.mp4": {"w": 500, "h": 500, "secs": 2, "sound": True}}
+        with mock.patch.object(server.pov_style, "media", lambda: known), mock.patch.object(server, "music", lambda: ["song.mp3"]):
+            self.do("music", start=1, name="song.mp3")
+            self.do("picture", start=9, end=11, name="cat.png")
+            self.assertEqual(self.job["media"], [[19, 31, "cat.png", 540, 960, 700, 1, 0]])
+            i = self.ids["media"][0]
+            self.assertNotIn(i, self.ids["music"])
+            self.job["media"][0][6:] = [0.4, 1.5]   # the user's own volume and start
+            self.do("picture", id=i, amount=1080, y=1000)
+            self.assertEqual(self.job["media"], [[19, 31, "cat.png", 540, 1000, 1080, 0.4, 1.5]])
+            self.assertIn(f"{i} picture 9.00-11.00: cat.png, middle at x 540, y 1000, 1080 wide", live.describe(self.job, self.ids))
+            self.do("picture", id=i, name="dog.mp4")
+            self.assertEqual(self.job["media"][0][6:], [0.4, 0])
+            self.bad("Pictures on this PC: cat.png, dog.mp4", "picture", start=1, end=2, name="../x.png")
+            self.bad("stay on the screen", "picture", id=i, x=5000)
+            self.job["media"][0][3] = 540
+            self.do("picture", start=2, end=3, name="cat.png")
+            self.do("trim", start=8.5, end=11.5)
+            self.assertEqual((len(self.job["media"]), len(self.ids["media"])), (1, 1))
+            self.assertEqual(self.do("delete", id=self.ids["media"][0])[0], "Deleted cat.png")
+            self.assertEqual((self.job["media"], self.ids["media"]), ([], []))
+        self.assertNotIn("media", live.clean({**self.job, "media": [[11, 12, "cat.png", 540, 960, 700, 1, 0]]}, []))
+
     def test_claude_finishes_the_users_notes_but_writes_none(self):
         self.job["asks"] = [[12, 14, "make this louder"], [15, 16, ""]]
         self.ids = live.label(self.job)
