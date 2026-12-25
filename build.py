@@ -13,7 +13,7 @@ GET = {   # name: (link, sha256)
     "deno.zip": ("https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip", "a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d"),
 }
 PACKAGES = ["whisper-ctranslate2==0.5.9", "msvc-runtime"]   # the second: Microsoft files the first needs and a fresh Windows may not have
-CODE = ["server.py", "config.py", "live.py", "moments.py", "brief.py", "template.py", "index.html"]
+CODE = ["server.py", "config.py", "live.py", "connect.py", "moments.py", "brief.py", "template.py", "index.html"]
 
 
 def get(name):

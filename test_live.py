@@ -391,6 +391,56 @@ class Run(unittest.TestCase):
         self.assertEqual(self.ask("POST", "/mcp/" + token, call)[0], 403)
         self.assertEqual(self.ask("POST", "/api/save", {"clip": self.CLIP, "job": job()})[0], 200)
 
+    def terminal(self, tool, session="session-1", key="k" * 20, **a):
+        code, d = self.ask("POST", f"/mcp/{key}.{session}", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": a}})
+        return code if code != 200 else (d["result"].get("isError", False), d["result"]["content"][0]["text"])
+
+    def test_the_terminal_edits_while_the_user_can_too(self):
+        p = mock.patch.object(live, "key", "k" * 20); p.start(); self.addCleanup(p.stop); live.sessions.clear()
+        pop = {"action": "sound", "start": 3, "name": "pop", "why": "a face appears"}
+        self.assertIn("Use open first", self.terminal("edit", **pop)[1])
+        self.assertTrue(self.terminal("open", clip="../x.json")[0])
+        bad, text = self.terminal("open", clip=self.CLIP)
+        self.assertFalse(bad); self.assertIn("s1 sound", text); self.assertIn("Sounds:", text)
+        self.assertFalse(self.terminal("edit", **pop)[0])
+        s = self.ask("GET", f"/api/live?clip={self.CLIP}&since=0")[1]   # what the page hears
+        self.assertEqual(([e["kind"] for e in s["events"]], s["running"], s["terminal"]["clip"]), (["clip", "edit"], False, self.CLIP))
+        self.assertEqual([x[1] for x in s["view"]["job"]["sfx"]], ["boom", "pop"])
+
+        mine = server.load(self.path); mine["title"] = "Mine"
+        late = self.ask("POST", "/api/save", {"clip": self.CLIP, "job": mine, "since": 1})   # the page had not heard of the edit yet
+        self.assertEqual(late[0], 400); self.assertIn("Do it again", late[1]["error"])
+        self.assertEqual(self.ask("POST", "/api/save", {"clip": self.CLIP, "job": mine, "since": s["n"]})[0], 200)
+        bad, text = self.terminal("edit", action="delete", id="s1", why="x")   # the ids may mean something else now
+        self.assertTrue(bad); self.assertIn("names under it: Mine", text)
+        self.assertFalse(self.terminal("edit", action="delete", id="s1", why="x")[0])
+        self.assertEqual(([x[1] for x in server.load(self.path)["sfx"]], server.load(self.path)["title"]), (["pop"], "Mine"))
+
+        self.assertFalse(self.terminal("open", session="session-2", clip=self.CLIP)[0])   # another terminal is another session
+        self.assertFalse(self.terminal("edit", session="session-2", action="flash", start=1, why="x")[0])
+        self.assertTrue(self.terminal("edit", action="flash", start=2, why="x")[0])
+        self.go("slow")
+        self.until(lambda s: s["running"])
+        self.assertIn("in the app is working", self.terminal("edit", session="session-2", action="flash", start=2, why="x")[1])
+        self.assertIn("in the app is working", self.terminal("render", session="session-2")[1])
+
+    def test_the_terminal_needs_the_key(self):
+        call = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+        self.assertEqual(self.ask("POST", "/mcp/.session-1", call)[0], 403)   # no key made: nobody gets in
+        with mock.patch.object(live, "key", "k" * 20):
+            for token in ("k" * 20, "k" * 20 + ".", "x.session-1", ".session-1"):
+                self.assertEqual(self.ask("POST", "/mcp/" + token, call)[0], 403)
+            self.assertEqual([t["name"] for t in self.ask("POST", "/mcp/" + "k" * 20 + ".session-1", call)[1]["result"]["tools"]], ["open", "look", "result", "edit", "style", "source", "render"])
+
+    def test_the_terminal_renders(self):
+        def fake(job, path):
+            server.render.clear(); server.render.update(state="done", out="C:/x/one.mp4")
+        with mock.patch.object(live, "key", "k" * 20), mock.patch.object(server, "start_render", fake), mock.patch.dict(server.render):
+            live.sessions.clear()
+            self.terminal("open", clip=self.CLIP)
+            self.assertEqual(self.terminal("render")[0], False)
+            self.assertIn("one.mp4", self.terminal("render", action="status")[1])
+
     def test_tools_need_the_token(self):
         for token in ("", "x", "-"):
             self.assertEqual(self.ask("POST", "/mcp/" + token, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})[0], 403)

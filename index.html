@@ -297,7 +297,7 @@ async function save(before, ok) {
   $('exact').hidden = true
   draw()
   try {
-    const d = await api('/api/save', {clip: file, job})
+    const d = await api('/api/save', {clip: file, job, since: heard})
     if (file != clip) return
     ok()
     if (mine == saving) { show(d); say('Saved') }
@@ -1458,7 +1458,7 @@ $('frame').onclick = async () => {
   $('frame').disabled = false
 }
 $('render').onclick = async () => {
-  try { await api('/api/render', {clip, job}); watch() } catch (e) { say(e.message, true) }
+  try { await api('/api/render', {clip, job, since: heard}); watch() } catch (e) { say(e.message, true) }
 }
 async function watch() {
   $('render').disabled = true; $('folder').hidden = true
@@ -1624,10 +1624,17 @@ async function watchMoments() {
 }
 
 // ---- Claude: the server keeps the log; each edit in it carries the clip as it was right after
-let ear = 0
+// It keeps listening when Claude is done: Claude in a terminal (connect.py) can change the clip at any time, and does not lock it
+let ear = 0, terminal = null, pressed = false, typed = 0
+addEventListener('pointerdown', () => pressed = true, true)
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => pressed = false, true)
+addEventListener('input', e => { if (e.target.id != 'say') typed = Date.now() }, true); addEventListener('change', () => typed = 0, true)
 async function listen(old = false) {
   const mine = ++ear, file = clip
-  for (; mine == ear; old = false) {
+  for (let first = true; mine == ear; old = first = false) {
+    while (!live && !first && (pressed || Date.now() - typed < 5000)) await new Promise(ok => setTimeout(ok, 200))   // never redraw under the user's hands
+    if (mine != ear) return
+    const was = live
     let r
     try { r = await api(`/api/live?clip=${encodeURIComponent(file)}&since=${heard}`) } catch { if (live) say('Clip Fixer stopped. Open it again.', true); live = false; break }
     if (mine != ear) return
@@ -1638,8 +1645,14 @@ async function listen(old = false) {
     if (r.view && !old) { const e = r.events.findLast(e => e.kind == 'edit'); if (!playing && e.at != null) seek(e.at + .15) }
     $('send').hidden = $('redoedit').disabled = $('sendasks').disabled = live; $('stop').hidden = !live; $('say').disabled = live
     if (live) say(r.step + '…', false, Math.round(Date.now() / 1000 - r.started) + 's')
-    else { $('send').disabled = false; break }
-    await new Promise(ok => setTimeout(ok, 400))
+    else if (was || first) $('send').disabled = false
+    else if (r.view) say('Claude in the terminal: ' + r.events.findLast(e => e.kind == 'edit').what)
+    if (terminal != null && terminal != r.terminal.n && r.terminal.clip != file) {
+      if (!isChat(file)) await clipList(file)
+      say(`Claude in the terminal is working on ${r.terminal.clip.split('/').at(-1).replace('.json', '')}. Pick it in the clip list to watch.`)
+    }
+    terminal = r.terminal.n
+    await new Promise(ok => setTimeout(ok, live ? 400 : 1200))
   }
 }
 function hear(e, old) {

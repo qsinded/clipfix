@@ -1,6 +1,6 @@
 """Clip Fixer: fix /ytclips clips on a timeline. Only this PC can reach it.   python server.py  ->  http://127.0.0.1:8765
 Every clip is a job file in Videos\\clips\\<campaign>\\work. Edits go to a copy (<name>.fix.json); the original is never written."""
-import array, base64, copy, glob, json, math, mimetypes, os, re, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
+import array, base64, copy, glob, json, math, mimetypes, os, re, secrets, shutil, subprocess, sys, tempfile, textwrap, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -485,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if post:
                 q = json.loads(body)
-            if url.path.startswith("/mcp/"):   # Claude's own calls; the token in the address changes with every request
+            if url.path.startswith("/mcp/"):   # Claude's own calls; the token in the address changes with every request, or it is the key of this PC's terminal
                 answer = live.mcp(url.path[5:], q) if post else None
                 return self.reply(answer if answer else b"", 200 if answer else 202 if post else 405)
             self.route(url.path, q, post)
@@ -599,7 +599,10 @@ class Handler(BaseHTTPRequestHandler):
             if at == "/api/frame":
                 return self.reply(exact_frame(job, path, float(q["t"])), kind="image/jpeg")
             seen = view(job, path)
-            write(path[:-5] + ".fix.json", job)
+            with live.lock:   # a terminal can edit too: never save over an edit the page has not heard of
+                if "since" in q and any(e["kind"] == "edit" for e in live.logs.get(q["clip"], [])[int(q["since"]):]):
+                    raise ValueError("Claude changed this clip at the same moment, so your change was not saved. Do it again.")
+                write(path[:-5] + ".fix.json", job)
             if at == "/api/render":
                 start_render(job, path)
                 return self.reply(render)
@@ -670,6 +673,12 @@ def make(port):
 
 if __name__ == "__main__" and "--parent" in sys.argv:   # started by Clip Fixer.exe, which opens the window
     config.follow(int(sys.argv[sys.argv.index("--parent") + 1]))
+    key = os.path.join(config.DATA, "key")   # for connect.py
+    if not os.path.isfile(key):
+        with open(key, "w") as f:
+            f.write(secrets.token_urlsafe(32))
+    with open(key) as f:
+        live.key = f.read()
     srv = make(0)
     with open(os.path.join(config.DATA, "port.tmp"), "w") as f:
         f.write(str(srv.server_address[1]))
