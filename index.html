@@ -235,6 +235,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
     <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound or song</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
+    <dt><kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>Ctrl</kbd> <kbd>V</kbd></dt><dd>Copy the selected item, and paste it at the yellow line, also in another clip. A picture you copied somewhere else can be pasted too.</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
     <dt><kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>Ctrl</kbd> <kbd>−</kbd></dt><dd>Make everything bigger / smaller</dd>
     <dt><kbd>?</kbd></dt><dd>Show this list</dd>
@@ -1684,6 +1685,39 @@ addEventListener('keydown', e => {
   else if ((e.key == 'Delete' || e.key == 'Backspace') && !e.repeat) { const [kind, row, i] = (e.target.dataset?.key || '').split('.'); remove(kind == 'tl' ? {row, i: +i} : undefined) }
   else if (e.ctrlKey && e.key == 'z') { e.preventDefault(); step(past, future) }
   else if (e.ctrlKey && e.key == 'y') { e.preventDefault(); step(future, past) }
+})
+
+// ---- copy and paste: an item goes on the clipboard with its times as seconds after its start, so it fits any moment and any clip
+const ITEM = 'application/x-clip-fixer', elsewhere = e => !seen || document.querySelector('dialog[open]') || e.target.closest?.('input:not([type=checkbox],[type=range]),select,textarea')
+function retime(row, v, at) {   // a copy of an item with every time in it changed by at()
+  v = structuredClone(v)
+  if (row == 'caps') { v.lines.forEach(l => l[2] = l[2].map(at)); v.end = at(v.end) }
+  else { v[0] = at(v[0]); if (!['sfx', 'music', 'flashes'].includes(row) && v[1] != null) v[1] = at(v[1]) }
+  return v
+}
+addEventListener('copy', e => {
+  if (elsewhere(e) || !getSelection().isCollapsed) return
+  const [kind, r, n] = (document.activeElement?.dataset?.key || '').split('.'), {row, i} = sel || (kind == 'tl' ? {row: r, i: +n} : {}), v = job[row]?.[i]
+  if (!v || row == 'voice') return say('Click an item on the timeline first, then copy it.', true)
+  if (row == 'segs' || row == 'guests') return say('Pieces of video cannot be copied, only what is on top of them.', true)
+  const a = row == 'caps' ? start(v) : v[0]
+  e.preventDefault()   // a speed change counts in seconds of the source, or the copy would cover more video than the first one
+  e.clipboardData.setData(ITEM, JSON.stringify({row, v: retime(row, v, t => row == 'speed' ? t - a : toOut(t) - toOut(a))}))
+  say('Copied. Ctrl+V puts it at the yellow line.')
+})
+addEventListener('paste', e => {
+  if (elsewhere(e)) return
+  const data = e.clipboardData.getData(ITEM), files = [...e.clipboardData.files]
+  if (!data && !files.length) return
+  e.preventDefault()
+  if (busy()) return
+  pause()
+  if (!data) return bring(files, false, [now()])
+  const {row, v} = JSON.parse(data), T = total(), long = (row == 'caps' ? v.end : ['sfx', 'music', 'flashes'].includes(row) || row == 'speed' ? 0 : v[1]) || .1
+  if (row == 'big' && isPov() || row == 'notes' && !isPov()) return say('The template of this clip does not have this.', true)
+  const o = Math.max(Math.min(now(), T - long), 0), from = toSrc(o), last = job.segs.at(-1)[1]   // near the end it moves back until it fits
+  const c = retime(row, v, t => round(row == 'speed' ? Math.min(from + t, last) : toSrc(Math.min(o + t, T))))
+  edit(() => { (job[row] ||= []).push(c); if (row == 'caps') job.caps.sort((x, y) => start(x) - start(y)); sel = {row, i: job[row].indexOf(c)} })
 })
 
 async function clipList(want) {
