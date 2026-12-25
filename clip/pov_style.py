@@ -508,7 +508,7 @@ def grey(job):
 def evened(long):
     """Filter that evens out the loudness of `long` seconds of sound. In a clip of a few seconds loudnorm loses the end, and the picture is cut to match:
     give it silence to lose."""
-    even = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000"
+    even = "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB"   # loudnorm can stamp the first seconds wrong: some players then freeze and race
     return even if long >= 10 else f"apad=pad_dur=3,{even},atrim=0:{long:.4f}"
 
 

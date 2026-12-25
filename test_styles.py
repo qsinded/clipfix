@@ -327,6 +327,17 @@ class Styles(unittest.TestCase):
                     for d in got:   # picture and sound
                         self.assertAlmostEqual(float(d), 2.5 + 0.5 / case[2], delta=0.06, msg=f"{case} {got}")
 
+    def test_the_sound_has_steady_time_stamps(self):
+        """Loudnorm after holes were filled gave the first seconds stamps of one sample: Windows Media Player showed them in slow motion, then raced."""
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anoisesrc=r=44100:d=40:a=0.3", "-ac", "2", "-c:a", "aac", tmp + "/a.m4a"], check=True)
+            j = {"segs": [[7.3, 10.95], [16.4, 20.75], [26.2, 38]]}
+            f = "".join(pov_style.own_audio(j, i, a, b) for i, (a, b) in enumerate(j["segs"])) + f"[a0][a1][a2]concat=n=3:v=0:a=1,{pov_style.evened(19.8)}[a]"
+            subprocess.run(["ffmpeg", "-v", "error", "-i", tmp + "/a.m4a", "-filter_complex", f, "-map", "[a]", "-c:a", "aac", tmp + "/b.m4a"], check=True)
+            out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=pts", "-of", "csv=p=0", tmp + "/b.m4a"], capture_output=True, text=True, check=True).stdout
+            t = [int(x.strip(",")) for x in out.split()]
+            self.assertEqual({b - a for a, b in zip(t, t[1:-1])}, {1024})
+
     def test_a_short_clip_keeps_its_end(self):
         run, here = subprocess.run, os.getcwd()
         self.addCleanup(os.chdir, here)
@@ -347,7 +358,7 @@ class Styles(unittest.TestCase):
                     for d in got:
                         self.assertAlmostEqual(float(d), 5, delta=0.06, msg=f"{look} {got}")
         even = pov_style.evened
-        self.assertEqual(even(12), "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000")   # longer clips sound as they always did
+        self.assertEqual(even(12), "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,asetpts=N/SR/TB")   # longer clips sound as they always did
 
     def test_a_picture_on_black_is_not_cut_by_the_bar(self):
         with mock.patch.object(pov_style, "PICTURED", {"show"}):
