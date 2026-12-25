@@ -2,7 +2,7 @@
 Every outside file has a fixed version and checksum, so a changed file stops the build."""
 import hashlib, os, re, shutil, subprocess, sys, urllib.request, zipfile
 
-VERSION = "1.0.21"
+VERSION = "1.0.22"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE, OUT = os.path.join(HERE, "build"), os.path.join(HERE, "dist")
 APP = os.path.join(OUT, "Clip Fixer")
