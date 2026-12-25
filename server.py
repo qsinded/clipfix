@@ -734,11 +734,21 @@ def updated():
         if newer or busy or "--parent" not in sys.argv or code() == CODE:
             return newer
         port = os.path.join(config.DATA, "port")
-        read = lambda: open(port).read() if os.path.exists(port) else ""
-        was, app = read(), subprocess.Popen([sys.executable, *sys.argv], stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+
+        def read():
+            try:
+                with open(port) as f:
+                    return f.read()
+            except FileNotFoundError:
+                return ""
+            except PermissionError:   # the new one is replacing it this very moment
+                return was
+        was = ""
+        was = read()
+        app = subprocess.Popen([sys.executable, *sys.argv], stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
         for _ in range(300):
-            if read() != was:
-                newer = f"http://127.0.0.1:{read()}/"
+            if (now := read()) != was:
+                newer = f"http://127.0.0.1:{now}/"
                 break
             if app.poll() is not None:   # it cannot start: go on with this one
                 break
@@ -761,7 +771,14 @@ if __name__ == "__main__" and "--parent" in sys.argv:   # started by Clip Fixer.
     srv = make(0)
     with open(os.path.join(config.DATA, "port.tmp"), "w") as f:
         f.write(str(srv.server_address[1]))
-    os.replace(os.path.join(config.DATA, "port.tmp"), os.path.join(config.DATA, "port"))
+    for left in range(50, -1, -1):
+        try:
+            os.replace(os.path.join(config.DATA, "port.tmp"), os.path.join(config.DATA, "port"))
+            break
+        except PermissionError:   # Windows: somebody is reading it this very moment
+            if not left:
+                raise
+            time.sleep(0.02)
     threading.Thread(target=config.update_downloader, daemon=True).start()
     srv.serve_forever()
 elif __name__ == "__main__":
