@@ -232,6 +232,11 @@ class Edits(unittest.TestCase):
         self.assertEqual((self.job["marks"], self.job["bw"], len(self.job["music"])), ([], [], 1))
         self.do("level", amount=1)
         self.do("bar", on=True)
+        self.do("bar", start=2, end=8)
+        self.assertEqual(self.job["bar_at"], [[live.to_src(self.job["segs"], 2, True), live.to_src(self.job["segs"], 8)]])
+        self.assertIn("only on the screen 2.0-8.0", live.describe(self.job, self.ids))
+        self.do("bar", start=0, end=live.pov_style.out_time(self.job["segs"], self.job["segs"][-1][1]))   # the whole clip
+        self.assertNotIn("bar_at", self.job)
         self.assertFalse({"voice", "no_bar"} & set(self.job))
         self.bad("goes between", "arrow", start=1, end=2, x=5)
         self.bad("between 0", "level", amount=2.5)
@@ -275,8 +280,35 @@ class Source(unittest.TestCase):
         self.assertEqual([e["kind"] for e in live.logs[new]], ["ask", "clip"])
         live.use(self.me, "edit", {"action": "sound", "start": 2, "name": "pop", "why": "x"})
         self.assertEqual((len(server.load(server.find(new))["sfx"]), len(server.load(server.find("camp/work/one.json"))["sfx"])), (2, 1))   # the first clip stays as it was
-        with self.assertRaisesRegex(ValueError, "New chat"):
-            live.use(self.me, "source", {"action": "copy", "clip": new})
+        said = live.use(self.me, "source", {"action": "copy", "clip": new})[0]["text"]   # another one in the same chat
+        third = said.split("user: ")[1].split(". Times")[0]
+        self.assertEqual((self.me["clip"], list(live.runs)), (third, [third]))
+        self.assertEqual(([e["kind"] for e in live.logs[third]], [e["kind"] for e in live.logs[new]]), (["ask", "clip"], ["ask", "clip", "edit"]))
+        self.assertEqual(live.status(new, 0), {"moved": third})
+        self.me["started"] = 0; self.me["step"] = ""
+        self.assertNotIn("moved", live.status(third, 0))
+        with mock.patch.dict(live.views, {new: {}}):
+            self.assertNotIn("moved", live.status(new, 0))   # only once: the older clip can still be opened
+
+    def test_a_missed_jump_is_forgotten(self):
+        live.use(self.me, "source", {"action": "copy", "clip": "camp/work/one.json"})
+        first = self.me["clip"]
+        live.use(self.me, "source", {"action": "copy", "clip": first})
+        self.me.update(started=0, proc=None)
+        live.finish(self.me)
+        self.assertNotIn("moved", live.status(first, 0))
+
+    def test_campaign_footage_can_be_used(self):
+        os.makedirs(os.path.join(self.tmp.name, "camp", "source", "ep1"))
+        for f in ("full.mp4", "ep1/part.mkv", "secret.txt"):
+            open(os.path.join(self.tmp.name, "camp", "source", f), "w").close()
+        self.assertEqual([os.path.basename(p) for p in live.footage()], ["part.mkv", "full.mp4"])
+        self.assertIn("full.mp4", live.source(self.me, {"action": "videos"})[0]["text"])
+        with mock.patch.object(live.moments, "find") as find:
+            live.source(self.me, {"action": "moments", "video": live.footage()[1], "campaign": "camp"})
+            with self.assertRaisesRegex(ValueError, "the user wrote"):
+                live.source(self.me, {"action": "moments", "video": os.path.join(self.tmp.name, "camp", "source", "secret.txt"), "campaign": "camp"})
+            self.assertEqual(find.call_count, 1)
 
     def test_only_videos_the_user_has_or_wrote(self):
         make = {"action": "make", "start": 1, "end": 21, "title": "T", "template": "roblox", "creator": "C", "facecam": False, "bar": ["A", "B"]}

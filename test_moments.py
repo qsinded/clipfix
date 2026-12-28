@@ -86,6 +86,22 @@ class Pure(unittest.TestCase):
             self.assertEqual((server.pov_style.bar_of(j), "words" in j, j["caps"][0]["end"]), (0, False, j["segs"][0][1]))
             self.assertEqual([l[1] for l in server.fit_pov(j)["caps"][0]["lines"]], j["pov"])
 
+    def test_a_picture_template_with_captions_hangs_under_the_bar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=640x360:d=8", "-f", "lavfi", "-i", "sine=d=8", f"{tmp}/a.mp4"], check=True)
+            keys = {k: ["Arial", 56, "101010", 0] for k in server.pov_style.KEYS}
+            tpl = {"label": "M", "keys": keys, "picture": 1350, "captions": ["w", 30], "cap_y": 400, "font": "Montserrat Black"}
+            s = {"campaign": "c", "link": f"{tmp}/a.mp4", "from": 0, "to": 8, "creator": "A"}
+            with mock.patch.object(server, "ROOT", tmp), mock.patch.dict(server.STYLES, m=tpl), mock.patch.dict(server.pov_style.KEYED, m=keys):
+                name = moments.draft(s, {"title": "t", "start": 1, "end": 7}, "m", {"bar": ["One", "two"], "x": 0.5, "talk": False, "top": 0})
+            with open(f"{tmp}/{name}", encoding="utf8") as f:
+                j = json.load(f)
+            self.assertEqual([j.get(k) for k in ("bar", "keep", "cap_y", "font", "no_bar", "bw", "speed")], [240, 1680, 400, "Montserrat Black", None, None, None])
+            self.assertEqual((j["frames"][0][2:4], j["frames"][0][5:]), ([540, 240 + 1350 / 2], [0, 1]))
+            self.assertAlmostEqual(j["frames"][0][4], 2400, delta=5)
+            size = server.pov_style.measured(f"{tmp}/c/work/{j['src']}", 0)
+            self.assertEqual((size["w"], size["h"]), (640, 360))   # the whole picture is kept
+
     def test_house_rules_come_from_the_sheet_and_may_be_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             sheet = os.path.join(tmp, "s.md")

@@ -77,6 +77,9 @@ def fetch(link, folder):
         length = float(tool("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", link, why="This is not a video").stdout)
         return os.path.splitext(os.path.basename(link))[0], "", length, link, [], []
     info = json.loads(tool("yt-dlp", "-J", "--no-playlist", "--", link, why="The video could not be opened").stdout)
+    if info.get("url") and not info.get("is_live") and not info.get("duration"):   # a plain file behind a link, such as Dropbox
+        found = tool("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", info["url"], why="The video could not be opened").stdout.strip()
+        info["duration"] = float(found) if re.fullmatch(r"[\d.]+", found) else None
     if info.get("is_live") or not info.get("duration"):
         raise RuntimeError("This is still live or has no length. Use the recording.")
     if info["duration"] > HOURS * 3600:
@@ -376,12 +379,12 @@ def draft(s, m, look, plain=None):
         probe = json.loads(tool("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "json", sources[0], why="The moment could not be read").stdout)["streams"][0]
         width, height = probe["width"], probe["height"]
         tpl = app.STYLES.get(look, {})
-        picture = tpl.get("picture")   # height of the picture on a black screen
+        picture, hung = tpl.get("picture"), "captions" in tpl   # height of the picture on a black screen; with captions it hangs under the white bar, else it is in the middle
         if picture and width > height:
             place = plain["x"] if plain else 0.5
             place = [[t - first, x] for t, x in place] if isinstance(place, list) else place
-            size = (1080, 1680 if tpl.get("turn") else 1920)   # with a turn the picture hangs under the white bar, else it is in the middle
-            spread, shape = [place, picture, 240 if tpl.get("turn") else (1920 - picture) // 2], bars_of(sources[0], seek) + whole
+            size = (1080, 1680 if hung else 1920)
+            spread, shape = [place, picture, 240 if hung else (1920 - picture) // 2], bars_of(sources[0], seek) + whole
         elif height > width:
             size, shape = (1080, 1920), "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
         elif plain:
@@ -425,10 +428,10 @@ def draft(s, m, look, plain=None):
             job.update(bar=240, keep=1680)
             if not words:
                 del job["words"]
-        if picture and not tpl.get("turn"):
+        if picture and not hung:
             hook_on_picture(job)
         elif picture:
-            job.update(bar=240, keep=1680, cap_y=tpl["cap_y"])
+            job.update(bar=240, keep=1680, cap_y=tpl["cap_y"], **({"font": tpl["font"]} if "font" in tpl else {}))
             if d.get("turn"):
                 add_turn(job, a, b, tpl, app.music())
         if spread:

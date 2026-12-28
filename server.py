@@ -205,6 +205,10 @@ def check(job, original):
     for s in job.get("music", []):
         need(s[1] in songs, f"This song is gone from the music folder: {s[1]}")
     need(job.get("no_bar") in (None, True), "The white bar is on or off")
+    for w in job.get("bar_at", []):
+        need(len(w) == 2 and all(type(n) in (int, float) for n in w) and 0 <= w[0] < w[1], "The white bar must go away after it comes in")
+    times = sorted(job.get("bar_at", []))
+    need(all(a[1] <= b[0] for a, b in zip(times, times[1:])), "The white bar is already on the screen there")
     for a, b, z, *aim in job.get("zooms", []):
         need(0 <= a < b and 1 < z <= 2, "A zoom must end after it starts and be between 101% and 200%")
         need(len(aim) in (0, 2) and all(type(n) in (int, float) and 0 <= n <= 1 for n in aim), "A zoom must be aimed at a part of the video")
@@ -267,6 +271,8 @@ def warnings(job, rules):
         out.append("The captions are very low. The title and buttons of Shorts or TikTok can cover them.")
     if job.get("no_bar"):
         out.append("Without the white bar, the creator’s name and #ad are not on the screen. Check that the campaign allows that.")
+    elif job.get("bar_at"):
+        out.append("The white bar, with the creator’s name and #ad, is only there for part of the clip. Check that the campaign allows that.")
     segs = pov_style.play(job)
     at = sorted(pov_style.out_time(segs, f[0]) for f in job.get("flashes", []))
     if any(d - a < 1 for a, d in zip(at, at[3:])):
@@ -383,7 +389,7 @@ def view(job, path):
         bar, *sizes = stream_style.layout(job)
         boxes = [{"cam": [int(n) for n in reversed_crop(stream_style.fit(cam, 1080, h))], "h": h, "gx": x} for h, x in zip(sizes, gx)]
     rules = rules_of(path)
-    return {"job": job, "ass": text, "bar": bar, "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "vid_z": pov_style.size_of(job), "frames0": read(path).get("frames", []), "footage": own_footage(path), "shots": shots_of(job, path), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
+    return {"job": job, "ass": text, "bar": bar, "bar_times": pov_style.bar_times(job), "boxes": boxes, "keep": pov_style.keep_of(job), "graphics": [pov_style.graphic_parts(g, 1)[:2] for g in job.get("graphics", [])], "vid_y": pov_style.move_of(job), "vid_x": pov_style.slide_of(job), "vid_z": pov_style.size_of(job), "frames0": read(path).get("frames", []), "footage": own_footage(path), "shots": shots_of(job, path), "cap_y": job.get("cap_y", pov_style.CAP_Y if is_pov(job) else None), "rules": rules, "warnings": warnings(job, rules)}
 
 
 def save_style(q):
@@ -466,7 +472,8 @@ def frame_job(job, t):
     media = [[max(m[0], cut[0][0]), min(m[1], cut[-1][1]), *m[2:6], 0, round(m[7] + pov_style.out_time(segs, max(m[0], cut[0][0])) - pov_style.out_time(segs, m[0]), 3)]
              for m in job.get("media", []) if m[0] < cut[-1][1] and m[1] > cut[0][0]]
     drawn = [[max(a - first, 0), b - first, *rest] for a, b, *rest in pov_style.graphics(job) if b > first and a < t + 0.3]
-    job.update(segs=cut, guests=guests, sfx=[], music=[], media=media, drawn=drawn)
+    bars = [[max(a - first, 0), b - first, come if a > first else 0, go] for a, b, come, go in pov_style.bar_times(job) if b - go > first]
+    job.update(segs=cut, guests=guests, sfx=[], music=[], media=media, drawn=drawn, bar_shown=bars)
     return job, t - first
 
 

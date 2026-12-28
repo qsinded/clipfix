@@ -65,6 +65,14 @@ class Rules(unittest.TestCase):
         self.bad(pov=["", ""])
         self.bad(title=" ")
 
+    def test_when_the_white_bar_is_there(self):
+        server.check(job(bar_at=[[12, 18]]), job())
+        server.check(job(bar_at=[]), job())
+        for wrong in ([[18, 12]], [[12]], [["a", 18]], [[12, 16], [15, 18]]):
+            self.bad(bar_at=wrong)
+        self.assertTrue(any("part of the clip" in w for w in server.warnings(job(bar_at=[[12, 18]]), "")))
+        self.assertFalse(any("part of the clip" in w for w in server.warnings(job(bar_at=[]), "")))
+
     def test_word_count_must_match_times(self):
         self.bad(caps=[{"lines": [["w", "OH NO NO", [11, 11.5]]], "end": 13}])
 

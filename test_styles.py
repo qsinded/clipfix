@@ -42,6 +42,62 @@ class Styles(unittest.TestCase):
         for f in same:
             self.assertEqual(now[f][1], before[f][1], f)
 
+    def test_the_white_bar_slides_in_and_out(self):
+        job = {"look": "pov", "pov": ["A", "B"], "title": "T", "bar": 240, "segs": [[10, 20]], "caps": []}
+        self.assertEqual(pov_style.bar_times(job), [(0, 10, 0, 0)])
+        self.assertEqual(pov_style.bar_times({**job, "bar_at": []}), [(0, 10, 0, 0)])   # its item was deleted: the bar is always there
+        self.assertEqual(pov_style.bar_times({**job, "bar_at": [[12, 18]]}), [(2, 8, 0.35, 0.35)])
+        self.assertEqual(pov_style.bar_times({**job, "bar_at": [[10, 18]]}), [(0, 8, 0, 0.35)])   # only an outro
+        self.assertEqual(pov_style.bar_times({**job, "bar_at": [[12, 20]]}), [(2, 10, 0.35, 0)])   # only an intro
+        for build in (pov_style.build, lambda j: stream_style.build({**j, "look": "caps", "cam": [0, 0, 400, 300]})[0]):
+            made = [l for l in build({**job, "bar_at": [[12, 18]]}).split("\n") if ",0,0,0,," in l and ("m 0 0 l 1080" in l or l.endswith("}A"))]
+            self.assertEqual([re.search(r"(\d:[\d:.]+),(\d:[\d:.]+)", l).groups() for l in made if "m 0 0" in l],
+                             [("0:00:02.00", "0:00:02.35"), ("0:00:02.35", "0:00:07.65"), ("0:00:07.65", "0:00:08.00")])
+            self.assertEqual(len(made), 6)
+            self.assertEqual(sum("\\move(" in l for l in made), 4)
+
+    def test_one_exact_frame_slides_like_the_clip(self):
+        job = {"look": "pov", "pov": ["A", "B"], "title": "T", "bar": 240, "segs": [[10, 20]], "caps": [], "bar_at": [[12, 18]]}
+        shown = lambda t: [tuple(round(n, 2) for n in w) for w in pov_style.bar_times(server.frame_job(job, t)[0])]   # the moment itself is at 0.5
+        self.assertEqual(shown(2.1), [(0.4, 6.4, 0.35, 0.35)])
+        self.assertEqual(shown(5), [(0, 3.5, 0, 0.35)])
+        self.assertEqual(shown(7.9), [(0, 0.6, 0, 0.35)])
+        self.assertEqual((shown(1), shown(9)), ([(1.5, 7.5, 0.35, 0.35)], []))
+
+    def test_an_emoji_on_the_white_bar_goes_with_it(self):
+        with mock.patch.object(pov_style, "known_media", lambda job: {"e.png": {"w": 9, "h": 9, "secs": 0, "sound": False}}):
+            job = {"bar": 240, "segs": [[0, 10]], "media": [[0, 10, "e.png", 500, 200, 60, 1, 0]]}
+            self.assertNotIn("eval", pov_style.overlays(job, 1, "a", "b", 240)[1])
+            self.assertIn("overlay=470:'170-240*(1-(", pov_style.overlays({**job, "bar_at": [[2, 8]]}, 1, "a", "b", 240)[1])
+
+    def test_the_picture_fills_the_screen_without_the_bar(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for look, size in (("pov", "1080x1920"), ("caps", "1920x1080")):
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=red:s={size}:d=4:r=30", "-f", "lavfi", "-i", "anullsrc=d=4", "-pix_fmt", "yuv420p", f"{tmp}/{look}-src.mp4"], check=True)
+            job = {"bar": 240, "keep": 1680, "pov": ["A", "B"], "title": "T", "segs": [[0, 4]], "caps": [], "bar_at": [[1, 3]]}
+            def go(look):
+                with open(f"{tmp}/{look}.json", "w") as f:
+                    json.dump({**job, "look": look, "src": look + "-src.mp4", **({"cam": [0, 0, 400, 300]} if look == "caps" else {})}, f)
+                r = subprocess.run([sys.executable, os.path.join(SKILL, "stream_style.py" if look == "caps" else "pov_style.py"), f"{tmp}/{look}.json", f"{tmp}/{look}.mp4"], capture_output=True, text=True)
+                out = []
+                for t in (0.5, 1.18, 2, 3.5):
+                    b = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(t), "-i", f"{tmp}/{look}.mp4", "-frames:v", "1", "-vf", "scale=108:192:flags=neighbor,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+                    dot = lambda y: "?" if len(b) < 62208 else "white" if min(p := b[(y // 10 * 108 + 2) * 3:][:3]) > 180 else "red" if p[0] > 150 else "black"
+                    out.append([dot(y) for y in (20, 200, 300, 1900)])
+                return r.stderr, out
+            full, half, bar = ["red"] * 4, ["white", "red", "red", "red"], ["white", "white", "red", "red"]
+            with ThreadPoolExecutor(2) as pool:
+                for err, out in pool.map(go, ("pov", "caps")):
+                    self.assertEqual((err, out), ("", [full, half, bar, full]))
+
+    def test_red_word_and_snap(self):
+        job = {"look": "pov", "pov": ["HE ATE WORMS", "B"], "pov_hot": ["worms"], "title": "T", "snap": True, "segs": [[0, 5]], "caps": [{"end": 2, "lines": [["w", "hello", [1]]]}]}
+        lines = pov_style.build(job).split("\n")
+        self.assertIn("&H2020E0&}WORMS{", next(l for l in lines if ",Pov," in l and "ATE" in l))
+        self.assertFalse(any("move(" in l for l in lines))   # the bar's text is there from the first frame
+        cap = [l for l in lines if "hello" in l]
+        self.assertTrue(cap and not any("fad" in l or "alpha" in l for l in cap))
+
     def job(self, **more):
         return {"look": "iboclips", "pov": ["A", "B"], "title": "T", "cam": [0, 0, 400, 300], "segs": [[0, 10]],
                 "caps": [{"lines": [["w", "no face cam at all", [1, 1.2, 1.4, 1.6, 1.8]]], "end": 3}], **more}
@@ -367,6 +423,14 @@ class Styles(unittest.TestCase):
     def test_pov_captions_take_the_font(self):
         job = {"pov": ["A", "B"], "title": "T", "segs": [[0, 10]], "font": "Anton", "caps": [{"lines": [["red", "NO WAY", [1, 1.2]]], "end": 3}]}
         self.assertIn("\\fnAnton\\fs", pov_style.build(job)[0:] )
+
+    def test_see_through_video_stays_see_through(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pov_style, "MEDIA", tmp + "/"):
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red@0:s=64x64:d=1,format=yuva420p", "-c:v", "libvpx-vp9", "-auto-alt-ref", "0", tmp + "/a.webm"], check=True)
+            json.dump({"a.webm": {"w": 64, "h": 64, "secs": 1, "sound": False}}, open(tmp + "/media.json", "w"))
+            more, laid = pov_style.overlays({"segs": [[0, 1]], "media": [[0, 1, "a.webm", 32, 32, 64, 1, 0]]}, 1, "b", "o")
+            got = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=white:s=64x64:d=1", *more, "-filter_complex", "[0:v]null[b];" + laid.rstrip(";"), "-map", "[o]", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True).stdout
+            self.assertGreater(min(got), 230)   # the white behind it is still there
 
     def test_hot_caption_uses_the_accent_colour(self):
         job = self.job()

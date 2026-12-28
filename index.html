@@ -170,6 +170,8 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div data-tab="layout">
   <h2>White bar</h2>
   <label class="tick"><input type="checkbox" id="baron"> Use the white bar on this clip</label>
+  <p><label class="tick"><input type="checkbox" id="bario"> Full-screen video at the start and end: the bar slides in, then out</label></p>
+  <p id="barhint">Drag the ends of the White bar on the timeline to choose when. Pull an end all the way to the side to have no intro or no outro.</p>
   <div class="bar"><label>Line 1<input id="p0"></label><label>Line 2<input id="p1"></label><label>Creator<input id="title"></label>
   <label class="tick"><input type="checkbox" id="ad"> Show #ad (only if the campaign asks)</label></div>
   <div id="vidrow"><h2>Video</h2>
@@ -706,6 +708,7 @@ function grey(k) {   // like grey() in the renderer; k = strength
   }
   ctx.fillStyle = corners; ctx.fillRect(0, 0, 1080, 1920)
 }
+const barThere = o => seen.bar_times.reduce((n, [a, b, come, go]) => n + Math.max(0, Math.min(1, come ? (o - a) / come : 1, go ? (b - o) / go : 1)), 0)   // how much of the white bar is on the screen, 0-1
 let shown = null   // the video whose picture is on the canvas
 function paint() {
   requestAnimationFrame(paint)
@@ -733,9 +736,16 @@ function paint() {
     pic(video, f ? [0, f[3] * video.videoHeight, video.videoWidth, (f[4] - f[3]) * video.videoHeight] : bar ? [0, 0, 1080, seen.keep] : fit([0, 0, video.videoWidth, video.videoHeight], 1080, 1920), ...closeUp(punch))
     ctx.restore()
   }
-  if (!isPov()) {
+  const there = barThere(o), fill = () => {   // without the white bar the picture grows until it fills the screen: same sums as full_screen() in the renderer
+    if (!bar || there >= 1) return
+    const h = 1920 - bar * there, w = 1080 * h / (1920 - bar)
+    ctx.drawImage($('cv'), 0, bar, 1080, 1920 - bar, (1080 - w) / 2, bar * there, w, h)
+  }
+  if (isPov()) fill()
+  else {
     const live = (job.guests || []).filter(g => t >= g.start && t < g.end)
     live.forEach((g, i) => { const w = 1080 / live.length, y = bar + box.h; pic(side(g.src, g.at + o - toOut(g.start), 'g' + job.guests.indexOf(g)), fit(g.cam, w, 1920 - y), i * w, y, w, 1920 - y) })
+    fill()
     const c = job.caps.find(c => t >= start(c) && t < c.end), who = c && job.who?.[c.who]
     if (who?.face) {
       const [f, at, cam] = who.face, top = subs.filter(e => e.layer == 3 && e.cap == job.caps.indexOf(c) && o >= e.a && o < e.z).map(e => e.pos[1])
@@ -751,7 +761,7 @@ function paint() {
   if (pale) grey(pale)
   drawMedia(o, false)
   drawSubs(o)
-  drawMedia(o, true)
+  if (there > 0) { ctx.save(); ctx.translate(0, bar * (there - 1)); drawMedia(o, true); ctx.restore() }   // an emoji on the bar comes and goes with it
   drawFrame(o)
   if ($('play').textContent != (playing ? 'Pause' : 'Play')) $('play').textContent = playing ? 'Pause' : 'Play'
   document.querySelectorAll('#caps .row').forEach((r, i) => { const c = job.caps[i]; r.classList.toggle('now', !!c && t >= start(c) && t < c.end) })
@@ -871,7 +881,7 @@ function recut(next) {   // other pieces of the video. What sits on footage that
   for (const c of job.caps) { const a = start(c), to = sooner(a, c.end); if (to < a) c.lines.forEach(l => l[2] = l[2].map(t => t <= first + .01 ? to : t)); c.end = later(c.end) }
   if (job.sfx) job.sfx = job.sfx.filter(s => isSong(s) || stays(s[0]))
   if (job.flashes) job.flashes = job.flashes.filter(f => stays(f[0]))
-  for (const row of ['big', 'zooms', 'marks', 'bw', 'vol', 'notes', 'speed', 'media', 'graphics', 'asks']) if (job[row]) {
+  for (const row of ['big', 'zooms', 'marks', 'bw', 'bar_at', 'vol', 'notes', 'speed', 'media', 'graphics', 'asks']) if (job[row]) {
     job[row] = job[row].filter(w => kept(w[0], w[1] ?? last))
     if (row != 'speed') for (const w of job[row]) if (w[1] != null) { w[0] = sooner(w[0], w[1]); w[1] = later(w[1]) }
   }
@@ -900,7 +910,7 @@ function toggle() {
 
 // ---- timeline and side panel
 const strength = w => w[2] == null ? '' : ` ${Math.round(w[2] * 100)}%`
-const ROWS = {asks: 'Your notes', graphics: 'Graphics', media: 'Media', segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white'}
+const ROWS = {asks: 'Your notes', graphics: 'Graphics', media: 'Media', segs: 'Video', caps: 'Captions', notes: 'Story notes', vol: 'Video sound', sfx: 'Sounds', music: 'Music', speed: 'Speed', guests: 'Friends', big: 'Big camera', zooms: 'Zooms', flashes: 'Flashes', marks: 'Circles', bw: 'Black/white', bar_at: 'White bar'}
 function rowsNow() { const used = new Set(['segs', 'vol', ...items().map(it => it.lane || it.row)]); return Object.keys(ROWS).filter(r => used.has(r)) }   // only rows with something on them
 const paceName = r => r < 1 ? `slow ${+(1 / r).toFixed(1)}x` : `fast ${+r.toFixed(2)}x`
 function items() {
@@ -919,6 +929,7 @@ function items() {
     ...(job.flashes || []).map((f, i) => ({row: 'flashes', i, a: f[0], name: f[1] + strength(f), colour: {red: '#b3322c', green: '#15803d'}[f[1]] || '#6b7280'})),
     ...(job.marks || []).map((m, i) => ({row: 'marks', i, a: m[0], z: m[1], name: 'circle', colour: '#c2141b'})),
     ...(job.bw || []).map((b, i) => ({row: 'bw', i, a: b[0], z: b[1], name: 'black and white' + strength(b), colour: 'linear-gradient(90deg,#111,#666)'})),
+    ...(job.no_bar ? [] : job.bar_at || []).map((b, i) => ({row: 'bar_at', i, a: b[0], z: b[1], name: 'white bar', colour: '#64748b'})),
   ]
 }
 let zoomed = 1   // how many times longer than its box the timeline is
@@ -981,7 +992,7 @@ function draw() {
     e.setAttribute('aria-label', `${it.name}, ${ROWS[lane]}, ${fmt(a)}${z ? ' to ' + fmt(z) : ''}`); e.setAttribute('aria-pressed', sel?.row == it.row && sel.i == it.i)
     if (it.row == 'sfx' || it.row == 'music') { e.append(el('b', 'lvl', {top: loudAt(job[it.row][it.i][2] ?? 1) * 100 + '%'})); e.title += '. Drag up or down for the volume' }
     if (z) e.append(el('i', '', {}))
-    if (it.end || ['segs', 'bw', 'speed', 'vol', 'notes', 'guests', 'media', 'graphics', 'asks'].includes(it.row)) e.append(el('i', 'from', {}))
+    if (it.end || ['segs', 'bw', 'bar_at', 'speed', 'vol', 'notes', 'guests', 'media', 'graphics', 'asks'].includes(it.row)) e.append(el('i', 'from', {}))
     e.onpointerdown = ev => grab(ev, it, e)
     e.onclick = ev => {
       if (it.row == 'segs' && ev.detail) { pause(); const r = tl.getBoundingClientRect(); seek((ev.clientX - r.left) / r.width * total()) }   // the row is full: a click also moves the yellow line
@@ -1016,6 +1027,7 @@ function draw() {
   }
   $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; pace(video.currentTime)
   $('split').disabled = !!sel && !['segs', 'sfx', 'music'].includes(sel.row); $('baron').checked = !job.no_bar
+  $('bario').checked = !!job.bar_at?.length; $('bario').disabled = !!job.no_bar; $('barhint').hidden = !job.bar_at?.length || !!job.no_bar
   for (const id of ['p0', 'p1', 'title', 'ad']) $(id).disabled = !!job.no_bar
   $('sfxs').replaceChildren(...allSounds().map(({row: kind, i, s}) => {
     const row = el('div', 'row' + (sel?.row == kind && sel.i == i ? ' sel' : ''), {}), t = el('button', 't', {}, fmt(toOut(s[0]))), end = el('div', '', {})
@@ -1133,6 +1145,7 @@ function picked(el) {
   }
   if (it.row == 'graphics') p.append('Drag it in the preview to move it. Change its text in the Graphics tab')
   if (it.row == 'asks') p.append('Drag its ends to choose which part the note is about')
+  if (it.row == 'bar_at') p.append('Drag its ends: before and after it, the video fills the screen')
   if (it.row == 'marks') p.append('Drag the circle in the preview to move it')
   if (it.row == 'zooms') {
     const v = el('input', '', {width: '140px', verticalAlign: 'middle'})
@@ -1352,6 +1365,10 @@ $('voice').oninput = () => { $('voicepct').textContent = $('voice').value + '%';
 const setVoice = v => { v == 1 ? delete job.voice : job.voice = v }
 $('voice').onchange = () => edit(() => setVoice($('voice').value / 100))
 $('addvol').onclick = () => edit(() => { const a = round(toSrc(Math.min(now(), total() - .5))); (job.vol ||= []).push([a, round(toSrc(Math.min(toOut(a) + 2, total()))), .3]); sel = {row: 'vol', i: job.vol.length - 1} })
+$('bario').onchange = () => edit(() => {
+  const T = total(), side = Math.min(2, T / 4)
+  if ($('bario').checked) { job.bar_at = [[round(toSrc(side)), round(toSrc(T - side))]]; sel = {row: 'bar_at', i: 0} } else { delete job.bar_at; if (sel?.row == 'bar_at') sel = null }
+})
 $('baron').onchange = () => edit(() => { $('baron').checked ? delete job.no_bar : job.no_bar = true })
 function shelf() {   // what can be put on the timeline: drag it there, or click it
   const chip = (kind, name, label) => {
@@ -1855,7 +1872,7 @@ function hear(e, old) {
   const log = $('log'), add = (tag, cls, txt) => { const x = document.createElement(tag); x.className = cls; x.textContent = txt; log.append(x); log.scrollTop = log.scrollHeight; return x }
   if (e.kind == 'ask') { add('p', 'ask', e.text); atStart = JSON.stringify(e.job); $('undoall').hidden = true }
   if (e.kind == 'say') add('p', '', e.text)
-  if (e.kind == 'clip') add('p', 'end', e.text)
+  if (e.kind == 'clip') { add('p', 'end', e.text); atStart = JSON.stringify(e.job) }   // undo goes back to this clip, not to the one before it
   if (e.kind == 'style') {
     add('p', 'end', `${e.text}. It is in the Template menu.`)
     if (!setup.styles[e.key]) $('look').add(new Option(e.style.label, e.key))

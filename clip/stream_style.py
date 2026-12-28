@@ -6,6 +6,7 @@ Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps,
   pov, title, ad   the white bar (user's rule: always there; it carries the POV line, creator names and whatever the campaign requires).
          It never leaves the screen. With a bar, `hook` is not drawn. game_x may be [small camera, big camera]
   no_bar true = no white bar: camera and gameplay fill the screen
+  bar_at [[start, end]] = the white bar is only on the screen then, as in pov_style.py
   bar    height of the white bar (330 if left out; 240 = the user's size)      cam_h  [camera height before the punch, after it]; the gameplay gets the rest
   look   "seam" (JoshSeki: rounded lower case, hook on the seam) | "friends" (xChocoBars: colour per speaker) | "caps" (Jynxzi: tall capitals)
   credit small creator name (campaigns usually need it on screen or in the caption)
@@ -22,7 +23,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_of, evened, flashes, frame_rate, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
+from pov_style import BAR, DEBLOCK, align, bar_moves, bar_of, evened, flashes, frame_rate, full_screen, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -97,21 +98,24 @@ def build(job):
     add = lambda layer, a, b, tags, text, name="": ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},T,{name},0,0,0,,{{{tags}}}{text}")
     case = str.upper if upper else str.lower
     if top:
-        add(5, 0, end, "\\an7\\pos(0,0)\\bord0\\shad0\\p1", f"m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}")
+        bar_parts = bar_moves(job, top)
+        for a, b, place in bar_parts:
+            add(5, a, b, f"\\an7{place(0, 0)}\\bord0\\shad0\\p1", f"m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}")
         k0 = top / BAR   # a smaller bar gets smaller text; the lines keep their places in it
-        at = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
+        at = lambda a, y, place: place(540, round(y * k0)) if a else f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
         fs = lambda n: round(n * max(k0, 0.85))   # below this the text is hard to read on a phone
         ink = "\\fnArial\\b1\\1c&H000000&\\bord0.8\\shad0\\3c&H000000&"
-        for k, line in enumerate(job["pov"]):
-            add(6, 0, end, f"{at(142 + 70 * k)}{ink}\\i1\\fs{fs(64)}", line)
-        add(6, 0, end, f"{at(284)}{ink}\\fs{fs(48)}", job["title"] + ("   #ad" if job.get("ad") else ""))
+        for a, b, place in bar_parts:
+            for k, line in enumerate(job["pov"]):
+                add(6, a, b, f"{at(a, 142 + 70 * k, place)}{ink}\\i1\\fs{fs(64)}", line)
+            add(6, a, b, f"{at(a, 284, place)}{ink}\\fs{fs(48)}", job["title"] + ("   #ad" if job.get("ad") else ""))
     elif job.get("hook"):
         colours, stop = iter(HOOK_COLOURS), o(big[0][0]) if big else end
         for k, line in enumerate(job["hook"]):
             text = re.sub(r"\*(.+?)\*", lambda m: f"{{\\1c&H{bgr(next(colours))}&}}{m[1]}{{\\1c&HFFFFFF&}}", line.upper() if upper else line)
             y = SMALL + (k - (len(job["hook"]) - 1) / 2) * line_h * hook_size / size
             add(4, 0, stop, f"\\pos(540,{y:.0f})\\fs{hook_size}\\bord9\\shad3", text)
-    for a, b, tags, shape in flashes(job, top) + marks(job):
+    for a, b, tags, shape in flashes(job, 0 if job.get("bar_at") else top) + marks(job):
         add(1, a, b, tags, shape)
     for a, b, tags, body, name in graphics(job):
         add(4, a, b, tags, body, name)
@@ -184,6 +188,9 @@ def main(jobfile, out):
         f += (f"[{n}:v]{fit(g['cam'], w, 1920 - y0)},{DEBLOCK},scale={w}:{1920 - y0}:flags=spline,unsharp=9:9:0.8:5:5:0,setsar=1,fps=60,setpts=PTS-STARTPTS+{t0:.3f}/TB[q{k}];"
               f"[{last}][q{k}]overlay={w * side.index(g)}:{y0}:eof_action=pass:enable='between(t,{t0:.3f},{t1:.3f})'[o{k}];")
         last, n = f"o{k}", n + 1
+    if full_screen(job, top):
+        f += f"[{last}]{full_screen(job, top)}null[full];"
+        last = "full"
     for k, name in enumerate(dict.fromkeys(x[0] for x in faces)):
         src, at, cam = job["who"][name]["face"]
         inputs += ["-ss", str(at), "-i", src]

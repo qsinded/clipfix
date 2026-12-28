@@ -1,7 +1,7 @@
 """Claude edits a clip while you watch. The Claude Code on this PC gets the tools below from this app and nothing else.
 A chat belongs to a clip, or starts without one ("chat:..."): when Claude makes a clip in it, the whole chat moves to that clip.
 Every edit is checked like a hand-made one before it is saved, and the page picks it up from the log."""
-import base64, copy, json, os, re, secrets, shutil, subprocess, tempfile, threading, time
+import base64, copy, glob, json, os, re, secrets, shutil, subprocess, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 import config, moments, pov_style, stream_style, template
@@ -13,6 +13,7 @@ ROWS = {"caption": "caps", "sound": "sfx", "big": "big", "zoom": "zooms", "flash
 logs, views, lock = {}, {}, threading.RLock()   # clip -> what was said and done (for the page and Claude's next turn), and its newest picture data
 key, sessions, shown = None, {}, {"clip": None, "n": 0}   # the terminal's way in: a key only this user can read; session -> its clip; the clip it opened last, and how often it opened one
 runs, moved = {}, {}   # chat -> the request Claude is working on; a chat that became a clip -> that clip
+hops = {}   # a clip whose chat just made another clip -> that clip: the page follows once
 
 
 # ---- edits: Claude counts in seconds of the finished clip, the job in seconds of the source ------------------------------
@@ -278,6 +279,9 @@ def apply(job, ids, q, heard=()):
         at = sorted({s[1] for s in job["segs"]})   # slicing joined the pieces that touch: the cuts stay where they were
         edges = [[x, *(t for t in at if x + 0.05 < t < y - 0.05), y] for x, y in new]
         job["segs"] = [list(s) for e in edges for s in zip(e, e[1:])]
+        left = pov_style.play(job)
+        if job.get("bar_at") and all(pov_style.out_time(left, x) >= pov_style.out_time(left, y) for x, y in job["bar_at"]):   # its whole time was cut out
+            del job["bar_at"]
         return f"Cut out {b - a:.1f} s", max(a - 0.5, 0)
 
     if kind == "bar" and "on" in q and not q.get("lines"):
@@ -285,6 +289,14 @@ def apply(job, ids, q, heard=()):
         if not q["on"]:
             job["no_bar"] = True
         return "White bar " + ("on" if q["on"] else "off"), 0.5
+    if kind == "bar" and not q.get("lines") and ("start" in q or "end" in q):
+        now = job.get("bar_at") or [[segs[0][0], segs[-1][1]]]
+        q = {"start": o(now[0][0]), "end": o(now[-1][1]), **q}
+        a, b = span()
+        job.pop("bar_at", None)
+        if o(a) >= 0.05 or o(b) <= total - 0.05:
+            job["bar_at"] = [[a, b]]
+        return "When the white bar is on the screen", o(a)
     if kind == "bar":
         texts = [" ".join(l["text"].split()) for l in q.get("lines", [])]
         need(len(texts) == 2 and all(texts) and all(len(t) <= 30 for t in texts), "The white bar needs exactly 2 lines, each at most 30 characters")
@@ -347,7 +359,7 @@ def describe(job, ids):
     o = lambda t: pov_style.out_time(segs, t)
     total = o(segs[-1][1])
     out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}. Captions at: {job.get('cap_y') or 'the place of the template'}.",
-           f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']}){' - turned OFF' if job.get('no_bar') else ''}"]
+           f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']}){' - turned OFF' if job.get('no_bar') else ' - only on the screen ' + ', '.join(f'{o(a):.1f}-{o(b):.1f}' for a, b in job['bar_at']) + ', the video fills the screen before and after' if job.get('bar_at') else ''}"]
     if job.get("cam"):
         high = job.get("src_h", 1080)
         out.append(f"Framing: cam {job['cam']} in a {round(high * 16 / 9)}x{high} picture, game_x {job.get('game_x', 0.5)}")
@@ -394,7 +406,7 @@ picture: start, end, name (a meme picture or video from the Pictures list, laid 
 level: amount (loudness of the video's own sound in the whole clip, 0-2, 1 = normal)
 volume: start, end, amount (another loudness for the video's own sound in that part only, 0-2, 0 = silent)
 trim: start, end (cuts that part out of the clip; every later time moves earlier)
-bar: lines (exactly 2, at most 30 characters each), or on (true or false: show the white bar at all; only when the user asks)
+bar: lines (exactly 2, at most 30 characters each), or on (true or false: show the white bar at all; only when the user asks), or start and end (the bar slides in at start and out at end, and the video fills the whole screen before and after; 0 and the length of the clip = always there; only when the user asks)
 framing: cam ([x, y, width, height] of the streamer's camera in source pixels) and/or game_x (0-1, where the picture under it is cropped from)
 template: name. font: name, empty for the template's own
 place: amount (moves all captions: their middle in pixels from the top of the 1920 high clip; 960 is the middle, above 1500 apps cover them; 0 = the template's own place)
@@ -413,8 +425,8 @@ save: name, changes, base. An existing name changes that template (an older copy
 Saving does not change the clip: use edit, action template, to put the clip in it.""",
      "inputSchema": {"type": "object", "required": ["action"], "additionalProperties": False, "properties": {
          "action": {"enum": ["see", "study", "status", "save"]}, "name": TEXT, "link": TEXT, "base": TEXT, "changes": {"type": "object", "additionalProperties": False, "properties": template.FIELDS}}}},
-    {"name": "source", "description": """Where a clip comes from. Use it when this chat has no clip yet.
-videos: the newest recordings in the user's Videos folder
+    {"name": "source", "description": """Where a clip comes from. Use it when this chat has no clip yet, or the user wants another one: the chat then goes on with the new clip.
+videos: the newest recordings in the user's Videos folder, and the footage saved for each campaign
 clips: the clips already in the app. rules: campaign. The saved rules of a campaign
 frames: video, times (up to 12, seconds of the video). See the video before choosing
 moments: video, campaign, creator, part ("6:00-2:16:00", optional). Finds the best moments of a talking video or stream, takes some minutes. Returns at once: call status until the list is there
@@ -510,6 +522,11 @@ def picture(b):
     return [{"type": "image", "data": base64.b64encode(b).decode(), "mimeType": "image/jpeg"}]
 
 
+def footage():
+    """The videos in the campaigns' source folders."""
+    return sorted(p.replace("\\", "/") for p in glob.glob(os.path.join(glob.escape(app.ROOT), "*", "source", "**", "*"), recursive=True) if p.lower().endswith(app.VIDEO))
+
+
 def attach(me, clip):
     """Give this chat its clip. The conversation goes with it, and the page follows."""
     if me.get("terminal"):
@@ -520,9 +537,13 @@ def attach(me, clip):
         if not me["on"]:
             raise ValueError("The user stopped this. Do nothing more.")
         old = me["clip"]
-        logs[clip] = logs.pop(old, [])
+        if me["path"]:   # another clip in the same chat: the first one keeps its own log, the talk goes along
+            logs[clip] = [e for e in logs.get(old, []) if e["kind"] in ("ask", "say")]
+            hops[old] = clip
+        else:
+            logs[clip] = logs.pop(old, [])
+            moved[old] = clip
         runs[clip] = runs.pop(old)
-        moved[old] = clip
         me.update(clip=clip, path=path, job=job, ids=label(job), heard=heard_in(path), rules_warnings=app.warnings(job, app.rules_of(path)))
         note(clip, kind="clip", text=f"New clip: {os.path.basename(clip)[:-5]}", job=job)
     return f"The clip is ready and open for the user: {clip}. Times are now seconds of this clip.\n\n" + about(me)
@@ -581,7 +602,7 @@ def source(me, q):
     """Where a clip comes from: a link or recording the user has, or a clip that is already there."""
     action, text = q["action"], lambda t: [{"type": "text", "text": t}]
     if action == "videos":
-        return text("\n".join(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}  {p}" for p, at in moments.recordings()) or "There are no videos in the Videos folder")
+        return text(("\n".join(f"{time.strftime('%Y-%m-%d %H:%M', time.localtime(at))}  {p}" for p, at in moments.recordings()) or "There are no videos in the Videos folder") + "\nCampaign footage:\n" + ("\n".join(footage()) or "none"))
     if action == "clips":
         return text("\n".join(f"{c['clip']}: {c['pov']}" for c in app.clips()[:60]) or "There are no clips yet")
     if action == "rules":
@@ -606,8 +627,6 @@ def source(me, q):
             return text(attach(me, now["clip"]))
         s = moments.get(now["scan"])
         return text(f"scan {now['scan']}: {s['title']} ({s['length']:.0f} s), creator {s['creator']}\n" + "\n".join(f"{i}. {m['start']}-{m['end']} s, score {m['score']}: {m['title']}. {m['why']}" for i, m in enumerate(s["moments"])))
-    if me["job"] and action in ("make", "copy") and not me.get("terminal"):
-        raise ValueError("This chat has a clip already. For another one the user presses New chat.")
     if action == "copy":
         path = app.find(q.get("clip"))
         if not path:
@@ -625,7 +644,7 @@ def source(me, q):
     elif action in ("moments", "frames", "make"):
         video, campaign = (q.get("video") or "").strip().strip('"'), q.get("campaign") or "my clips"
         wrote = [e["text"] for e in logs.get(me["clip"], []) if e["kind"] == "ask"]   # never a link from a transcript or picture
-        if not video or not (me.get("terminal") or any(video in t for t in wrote) or video.replace("\\", "/") in [p for p, _ in moments.recordings()]):
+        if not video or not (me.get("terminal") or any(video in t for t in wrote) or video.replace("\\", "/") in [*footage(), *(p for p, _ in moments.recordings())]):
             raise ValueError("video must be a link or file path the user wrote in this chat, or one from videos")
         m = {"start": q.get("start", 0), "end": q.get("end", 0), "title": q.get("title", "")}
         s = {"link": moments.check_link(video), "title": m["title"], "campaign": moments.folder_of(campaign), "creator": "", "from": 0, "to": float("inf")}
@@ -751,6 +770,8 @@ SYSTEM = """You make and edit one short vertical clip in Clip Fixer while the us
 
 How to work
 - A chat without a clip starts with talking: find out what they want to make, from which video, and in what style, one question at a time and only what you do not know yet. When they mean a recording of theirs, look it up with videos. Offer the moments you found and let them pick, unless they told you to choose. Make the clip only when the video, the part and the wish are clear, then edit it here the way they described.
+- Naming a campaign and asking for a clip ("make another bad taste clip") is a complete wish: do not ask, do it. Read its rules, use its footage from the list below, take the template named after it or used in its other clips, compare with clips so the moment is new, find moments, choose the best one yourself, make it and edit it fully. Look at frames around its start and end before you make it and take a few seconds more at the end, because a trim can shorten a clip but nothing makes it longer: one clip for each one they asked for, never a second try of the same moment. Ask only when there is no footage for it.
+- If the campaign rules want a watermark and Pictures has it, place it before anything else, over the whole clip, about 440 wide, where it covers no face or caption and apps do not cover it (y under 1500).
 - This is a conversation. If the user asks something or wants to talk about a style, answer in plain words and change nothing. Ask at most one question, and only when you cannot sensibly go on without it.
 - A new editing style: when they give a video link, study it and save it as a template; when they describe it, choose the closest template as the base, save your version under a new name with clear rules, and say what you chose. Put it on this clip if they asked for that, and check 1 moment with result. Later wishes about that style ("bigger captions, always") change the template too.
 - If a wish needs an effect these tools do not have, say so in one sentence and offer the nearest thing they can do. Never claim an effect that is not there.
@@ -827,6 +848,7 @@ def brief(me, text, before):
     return "\n\n".join([
         f"The user's request: {text}",
         about(me) if me["job"] else "There is no clip in this chat yet. Campaigns: " + (", ".join(c for c in sorted(os.listdir(app.ROOT)) if os.path.isdir(os.path.join(app.ROOT, c, "work"))) or "none"),
+        "Campaign footage on this PC:\n" + ("\n".join(footage()[:60]) or "none"),
         "Earlier in this chat:\n" + ("\n".join(talk) or "nothing"),
         kit()])
 
@@ -961,6 +983,8 @@ def finish(me, why=None):
         if not me["on"]:
             return
         me["on"] = False
+        for old in [k for k, v in hops.items() if v == me["clip"]]:   # nobody was watching: opening that clip later must not jump away
+            del hops[old]
         del runs[me["clip"]]
         note(me["clip"], kind="end", text=why or "", error=bool(why), took=round(time.time() - me["started"]), edits=me["edits"])
     p = me["proc"]
@@ -972,6 +996,8 @@ def status(clip, since):
     with lock:
         if clip in moved:
             return {"moved": moved[clip]}
+        if clip in hops:
+            return {"moved": hops.pop(clip)}
         events, me = logs.get(clip, []), runs.get(clip)
         new = events[since:]
         out = {"running": bool(me), "n": len(events), "events": new, "terminal": shown}

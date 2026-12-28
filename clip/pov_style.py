@@ -11,6 +11,8 @@ Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off 
 "cap_y": the middle of all captions, in pixels from the top; "y" in one caption moves only that one.
 "no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
+"bar_at": [[start, end]]: the white bar is only on the screen then. It slides in and out at the top, and without it the picture grows until it fills the screen.
+An emoji on the bar comes and goes with it.
 Sound effects: "sfx": [[t, "boom"], [t, "whoosh", 1.3]] (names in SFX, optional loudness factor; t = when the hit is heard).
 Zooms: "zooms": [[start, end, 1.2]] punches in on the camera (or on the whole picture without "cam"; two more numbers, 0-1 across and 0-1 down, aim it: [start, end, 1.2, 0.5, 1] shows the bottom middle). Flashes: "flashes": [[t, "white"], [t, "red"], [t, "green"]]; green = something good happens, red = something bad. A third number, 0.1-1, makes a flash weaker.
 Black and white: "bw": [[start, end]] takes the colour out of the picture there (a third number, 0.1-1, is how much); bar, captions and flashes keep theirs.
@@ -26,6 +28,8 @@ Circle and arrow: "marks": [[start, end, x, y]] a red circle around that point o
 Top and bottom (0-1) are the rows of it that show; middle y is the middle of those. Never crop footage into the file: what is cut away there can never come back. "vid_x", "vid_y", "vid_z" and "keep" do nothing then.
 "vid_z": size of the picture, 0.3-3 (1 = as it was), around its middle; what does not fit is cut off, black where it does not reach.
 A "media" name that starts with "clip:" is a video next to the job (or in ../source) instead of one from the media folder.
+"pov_hot": ["WORMS"]: these words of the POV line are red. A "media" picture whose middle is inside the bar (an emoji) is drawn on top of it.
+"snap": true = captions come and go at once, no fades (for one word at a time).
 "font": caption font instead of the look's own (names in font_info.py); letters keep their height and long lines shrink to fit.
 Auto word times: "words": transcript json, "shift": seconds added to its times -> caps may be [{"lines": [[style, "TEXT"]]}], no times.
 """
@@ -328,14 +332,14 @@ def build(job):
     o = lambda t: out_time(segs, t)
     end = o(segs[-1][1])
     add = lambda layer, a, b, style, text, name="": ev.append(f"Dialogue: {layer},{ts(a)},{ts(b)},{style},{name},0,0,0,,{text}")
-    drop = lambda y: f"\\move(540,{round(y * k0) - top},540,{round(y * k0)},0,280)"
-    if top:
-        add(5, 0, end, "Bar", f"{{\\an7\\pos(0,0)\\p1}}m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}{{\\p0}}")
-    for k, line in enumerate(job["pov"] if top else []):
-        add(6, 0, end, "Pov", f"{{{drop(142 + 70 * k)}{small(64)}}}{line}")
-    if top:
-        add(6, 0, end, "Show", f"{{{drop(284)}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
-    for a, b, tags, shape in flashes(job, top) + marks(job):
+    hot = {norm(w) for w in job.get("pov_hot", [])}
+    red = lambda line: " ".join(f"{{\\1c&H2020E0&\\3c&H2020E0&}}{w}{{\\1c&H000000&\\3c&H000000&}}" if norm(w) in hot else w for w in line.split(" "))
+    for a, b, place in bar_moves(job, top) if top else []:   # there from the first frame: that one is the thumbnail
+        add(5, a, b, "Bar", f"{{\\an7{place(0, 0)}\\p1}}m 0 0 l 1080 0 1080 {top - 6} 700 {top + 3} 300 {top - 5} 0 {top}{{\\p0}}")
+        for k, line in enumerate(job["pov"]):
+            add(6, a, b, "Pov", f"{{{place(540, round((142 + 70 * k) * k0))}{small(64)}}}{red(line)}")
+        add(6, a, b, "Show", f"{{{place(540, round(284 * k0))}{small(48)}}}{job['title']}{'   #ad' if job.get('ad') else ''}")
+    for a, b, tags, shape in flashes(job, 0 if job.get("bar_at") else top) + marks(job):   # the bar is drawn over them
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for a, b, tags, body, name in graphics(job):
         add(4, a, b, "Bar", f"{{{tags}}}{body}", name)
@@ -353,6 +357,8 @@ def build(job):
                 font = job["font"]
             body = words(text, [o(x) for x in st], t0)
             base = f"\\pos({x},{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b{bold}\\fad(0,180)"
+            if job.get("snap"):
+                base, body = base.removesuffix("\\fad(0,180)"), text
             if s == "gold":
                 base += "\\i1"
             add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}", n)
@@ -375,6 +381,49 @@ def build(job):
 
 def bar_of(job):
     return 0 if job.get("no_bar") else job.get("bar", BAR)
+
+
+def bar_times(job):
+    """[(from, to, seconds of sliding in, seconds of sliding out)] of the white bar in clip time. At the very start and end of the clip it does not slide.
+    "bar_shown": made before, for a single frame."""
+    if "bar_shown" in job:
+        return job["bar_shown"]
+    segs = play(job)
+    end, out = out_time(segs, segs[-1][1]), []
+    if not job.get("bar_at"):
+        return [(0, end, 0, 0)]
+    for s, e in job["bar_at"]:
+        a, b = round(out_time(segs, s), 2), round(out_time(segs, e), 2)   # the subtitles count in 0.01 s
+        a, b = 0 if a < 0.05 else a, end if b > end - 0.05 else b
+        slide = min(0.35, math.floor((b - a) * 50) / 100)
+        if b > a:
+            out.append((a, b, slide if a else 0, slide if b < end else 0))
+    return out
+
+
+def bar_moves(job, top):
+    """[(from, to, place)]: place(x, y) is the tag that puts something of the bar there, also while the bar slides."""
+    out = []
+    for a, b, come, go in bar_times(job):
+        out += [(a, a + come, lambda x, y, ms=round(come * 1000): f"\\move({x},{y - top},{x},{y},0,{ms})"),
+                (a + come, b - go, lambda x, y: f"\\pos({x},{y})"),
+                (b - go, b, lambda x, y, ms=round(go * 1000): f"\\move({x},{y},{x},{y - top},0,{ms})")]
+    return [m for m in out if m[1] > m[0]]
+
+
+def bar_there(job):
+    """How much of the bar is on the screen at t, 0-1, for ffmpeg."""
+    return "+".join(f"min({f'clip((t-{a:.3f})/{come},0,1)' if come else 1},{f'clip(({b:.3f}-t)/{go},0,1)' if go else 1})" for a, b, come, go in bar_times(job)) or "0"
+
+
+def full_screen(job, top):
+    """Filters that grow the picture under the bar until it fills the screen, for the times without the bar. The page's paint() does the same."""
+    if not top or not job.get("bar_at"):
+        return ""
+    segs, there = play(job), bar_there(job)
+    size = lambda n: f"'2*ceil({n}*(1920-{top}*({there}))/{1920 - top}/2)'"
+    return (f"split[under][grow];[grow]crop=1080:{1920 - top}:0:{top},scale=w={size(1080)}:h={size(1920 - top)}:eval=frame:flags=bicubic,setsar=1[grown];"
+            f"[under][grown]overlay=x='(W-w)/2':y='{top}*({there})':enable='lt({there},1)*lt(t,{out_time(segs, segs[-1][1]) + (0 if "card" in job else 1):.3f})',")
 
 
 def keep_of(job):
@@ -419,20 +468,24 @@ def known_media(job):
     return {**media(), **{n: measured(os.path.abspath(footage(n)), os.path.getmtime(footage(n))) for n in own}}
 
 
-def overlays(job, first, last, done):
+def overlays(job, first, last, done, bar=0):
     """(ffmpeg inputs, filters) that lay "media" over [last], ending in [done]. An item is [start, end, name, middle x, middle y, width, volume, offset];
-    a video that is shown longer than it lasts starts over."""
+    a video that is shown longer than it lasts starts over. bar: these are on the white bar of that height, and come and go with it."""
     inputs, f, segs, known, rows = [], "", play(job), known_media(job), job.get("media", [])
     for k, (a, b, name, x, y, w, _, off) in enumerate(rows):
         t0, t1, m = out_time(segs, a), out_time(segs, b), known[name]
         w, h, out = round(w / 2) * 2, round(w * m["h"] / m["w"] / 2) * 2, done if k == len(rows) - 1 else f"m{k}"
+        high, seen = round(y - h / 2), ""
+        if bar and job.get("bar_at"):
+            high, seen = f"'{high}-{bar}*(1-({bar_there(job)}))'", f"*gt({bar_there(job)},0)"
         off = off % m["secs"] if m["secs"] else 0
         seek = []
         if name.startswith("clip:") and off + t1 - t0 <= m["secs"]:   # these can be hours long: start reading at the right place
             seek, off = ["-ss", f"{off:.3f}"], 0
-        inputs += seek + [*([] if seek else ["-stream_loop", "-1"] if m["secs"] else ["-loop", "1", "-framerate", "30"]), "-t", f"{off + t1 - t0 + 0.1:.3f}", "-i", footage(name)]
+        inputs += seek + [*([] if seek else ["-stream_loop", "-1"] if m["secs"] else ["-loop", "1", "-framerate", "30"]), "-t", f"{off + t1 - t0 + 0.1:.3f}",
+                   *(["-c:v", "libvpx-vp9"] if name.endswith(".webm") else []), "-i", footage(name)]   # ffmpeg's own decoder drops the see-through part
         f += (f"[{first + k}:v]trim={off:.3f},setpts=PTS-STARTPTS+{t0:.3f}/TB,scale={w}:{max(h, 2)}:flags=lanczos,setsar=1[q{first + k}];"
-              f"[{last}][q{first + k}]overlay={round(x - w / 2)}:{round(y - h / 2)}:eof_action=pass:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f})'[{out}];")
+              f"[{last}][q{first + k}]overlay={round(x - w / 2)}:{high}:eof_action=pass:enable='gte(t,{t0:.3f})*lt(t,{t1:.3f}){seen}'[{out}];")
         last = out
     return inputs, f
 
@@ -602,8 +655,11 @@ def main(jobfile, out, sound_only=False):
     n = range(len(parts))
     f += "".join(f"[a{i}]" if sound_only else f"[v{i}][a{i}]" for i in n) + f"concat=n={len(parts)}:v={0 if sound_only else 1}:a=1{'' if sound_only else '[cv]'}[ca];"
     if not sound_only:
-        on_top, laid = overlays(job, 1, "cm", "cw")
-        f += f"[cv]{grey(job)}tpad=stop_mode=clone:stop_duration={hold}{f'[cm];{laid}[cw]' if laid else ','}ass={ass}{fonts},format=yuv420p[v];"
+        in_bar = [m for m in job.get("media", []) if m[4] < top]
+        on_top, laid = overlays({**job, "media": [m for m in job.get("media", []) if m[4] >= top]}, 1, "cm", "cw")
+        more, badge = overlays({**job, "media": in_bar}, 1 + on_top.count("-i"), "vb", "ve", top)
+        on_top += more
+        f += f"[cv]{full_screen(job, top)}{grey(job)}tpad=stop_mode=clone:stop_duration={hold}{f'[cm];{laid}[cw]' if laid else ','}ass={ass}{fonts}{f'[vb];{badge}[ve]' if badge else ','}format=yuv420p[v];"
     long = out_time(play(job), job["segs"][-1][1]) + (job["card"][1] - job["card"][0] if "card" in job else 0)
     f += f"[ca]{evened(long)}{own_sound(job)},apad=pad_dur={hold}[voice];"
     before = ["-i", out] if sound_only else on_top   # sound_only: input 1 is the finished video
