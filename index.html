@@ -45,7 +45,7 @@ input[type=color]{width:40px;height:30px;padding:2px;background:#272b33;border:1
 .warn{color:var(--go);margin:0 0 6px}.err{color:var(--bad)}
 pre{white-space:pre-wrap;color:var(--dim);font:14px/1.5 "Segoe UI",sans-serif;margin:0}
 #bottom{grid-area:time;border-top:1px solid var(--line);background:var(--panel);padding:8px 14px 12px}
-.shelf{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.shelf button{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:grab}
+.shelf{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}.shelf button{max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:grab}.snd{display:flex}.snd button{margin:0;border-radius:0 6px 6px 0}.snd .hear{flex:none;width:38px;padding-left:0;padding-right:0;border-right:0;border-radius:6px 0 0 6px;cursor:pointer}
 :is(#medias,#used) button{width:128px;padding:4px}:is(#medias,#used) :is(img,video){display:block;width:100%;height:84px;object-fit:contain;background:#000;border-radius:4px;margin-bottom:4px;pointer-events:none}
 .dropping{box-shadow:inset 0 0 0 2px var(--go)}
 #tools{display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap}#picked{flex:1;text-align:center;min-height:36px;align-content:center}#tools label{display:flex;gap:8px;align-items:center;color:var(--dim)}#tlzoom{width:120px}
@@ -150,7 +150,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   </div>
   <div data-tab="audio">
   <div class="pick"><button id="addmus">Import audio from this PC</button><input type="file" id="musfile" accept="audio/*,video/*" multiple aria-label="Audio files" hidden></div>
-  <p>Drag a sound to the timeline, or click it to add it at the yellow line. You can also drop files here from a folder. From a video, only the sound is taken.</p>
+  <p>Press ▶ to hear a sound first. Drag it to the timeline, or click its name to add it at the yellow line. You can also drop files here from a folder. From a video, only the sound is taken.</p>
   <h2>Your audio</h2><div id="songs" class="shelf"></div>
   <h2>Sound effects</h2><div id="snds" class="shelf"></div>
   <h2>In this clip</h2>
@@ -783,7 +783,19 @@ function span(row, s) {   // where a sound plays, in seconds of the finished cli
   const a = toOut(s[0]), len = s[3] ?? heardOf(row, s)?.body / (s[5] || 1)   // s = [time, name, volume, how long it is heard, where in the file it starts, speed]
   return {a, z: !len ? undefined : Math.min(a + len, total())}
 }
-function hush() { for (const x of Object.values(singing)) x.src.stop(); singing = {} }
+function hush() { for (const x of Object.values(singing)) x.src.stop(); singing = {}; if (hearing) { taste.pause(); hearing = ''; hearMarks() } }
+const taste = new Audio(); let hearing = '', tgain = null   // the sound that is tried out in the Audio tab, before it is on the timeline
+function tryOut(kind, name) {
+  const key = `hear.${kind}.${name}`, again = hearing == key, k = known(kind, ['', name])
+  if (playing) held = now()
+  pause(); hush()
+  if (again) return
+  if (!tgain) { tgain = ac.createGain(); ac.createMediaElementSource(taste).connect(tgain).connect(ac.destination) }
+  ac.resume(); tgain.gain.value = k.vol; taste.src = `${k.url}#t=${k.lead}`; hearing = key; hearMarks()
+  taste.play().catch(e => { if (e.name != 'AbortError' && hearing == key) { hush(); say(`This sound cannot be played: ${name}`, true) } })   // AbortError: stopped before it began
+}
+taste.onended = hush
+function hearMarks() { for (const b of document.querySelectorAll('.hear')) { const on = b.dataset.key == hearing; b.classList.toggle('on', on); b.textContent = on ? '■' : '▶'; b.setAttribute('aria-label', `${on ? 'Stop' : 'Listen to'} ${b.title}`) } }
 function sing(o) {
   for (const {row, i, s} of [...allSounds(), ...(job.media || []).flatMap((m, i) => setup.media[m[2]]?.sound ? [{row: 'media', i, s: [m[0], m[2], m[6], toOut(m[1]) - toOut(m[0]), m[7]]}] : [])]) {
     const key = row + i, h = heardOf(row, s), {a, z} = span(row, s), on = h && o >= a && o < z - .01, was = singing[key], fast = s[5] || 1
@@ -894,7 +906,7 @@ function cutAt(i, d, edge) {   // where an end of a piece lands in the footage w
 }
 function pull(i, d, edge) {
   const at = cutAt(i, d, edge), k = edge == 'from' ? 0 : 1
-  if (at == job.segs[i][k]) return say(d > 0 == !k ? 'A piece of video lasts at least 0.2 seconds' : 'There is no more footage on this side', true)
+  if (at == job.segs[i][k]) return say(d > 0 == !k ? 'A piece of video lasts at least 0.2 seconds' : 'There is no more footage to bring back here. To show this part longer, use Add slow motion in the Effects tab', true)
   return cutTo(i, k, at)
 }
 async function cutTo(i, k, at) {   // k: 0 moves the start of the piece, 1 its end
@@ -1376,8 +1388,12 @@ function shelf() {   // what can be put on the timeline: drag it there, or click
     b.onclick = () => put({kind, name}); b.ondragstart = e => { carried = {kind, name}; e.dataTransfer.setData('text/plain', label); e.dataTransfer.effectAllowed = 'copy' }; b.ondragend = () => carried = null
     return b
   }
-  $('songs').replaceChildren(...setup.music.map(f => chip('music', f, plain(f)))); if (!setup.music.length) $('songs').append('Nothing yet. Import a song or a sound.')
-  $('snds').replaceChildren(...Object.keys(setup.sfx).map(k => chip('sfx', k, k)))
+  const hearable = (kind, name, label) => {
+    const w = document.createElement('span'), b = document.createElement('button'); w.className = 'snd'; b.className = 'hear'; b.title = label; b.dataset.key = `hear.${kind}.${name}`
+    b.onclick = () => tryOut(kind, name); w.append(b, chip(kind, name, label)); return w
+  }
+  $('songs').replaceChildren(...setup.music.map(f => hearable('music', f, plain(f)))); if (!setup.music.length) $('songs').append('Nothing yet. Import a song or a sound.')
+  $('snds').replaceChildren(...Object.keys(setup.sfx).map(k => hearable('sfx', k, k))); hearMarks()
   $('medias').replaceChildren(...Object.entries(setup.media).filter(([f]) => !f.startsWith('clip:')).reverse().map(([f, m]) => {   // the newest first
     const b = chip('media', f, plain(f)); b.prepend(Object.assign(document.createElement(m.secs ? 'video' : 'img'), m.secs ? {src: library(f) + '#t=0.1', preload: 'metadata', muted: true} : {src: library(f), alt: '', loading: 'lazy'})); return b
   }))
