@@ -128,6 +128,8 @@ def apply(job, ids, q, heard=()):
                 c[key] = q[key]
                 if not q[key]:
                     del c[key]
+        if "amount" in q:
+            c["z"] = q["amount"]
         if not old:
             put("caps", c)
         if not old or "start" in q or "end" in q:
@@ -329,6 +331,12 @@ def apply(job, ids, q, heard=()):
             need(pov_style.bar_of(job) + 100 <= y <= 1800, f"Captions go between {pov_style.bar_of(job) + 100} and 1800")
             job["cap_y"] = round(y)
         return "Captions moved" if y else "Captions: the template's place", None
+    if kind == "size":
+        need(0.5 <= q.get("amount", 0) <= 2, "amount must be between 0.5 and 2")
+        for c in job["caps"]:
+            c.pop("z", None)
+        job["cap_z"] = q["amount"]
+        return f"All captions at {q['amount'] * 100:.0f}% of their size", None
     if kind == "font":
         need(not q.get("name") or q["name"] in FONTS, "Fonts: " + ", ".join(FONTS))
         job.pop("font", None)
@@ -358,14 +366,14 @@ def describe(job, ids):
     segs = pov_style.play(job)
     o = lambda t: pov_style.out_time(segs, t)
     total = o(segs[-1][1])
-    out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}. Captions at: {job.get('cap_y') or 'the place of the template'}.",
+    out = [f"Length {total:.1f} s. Cuts at: {', '.join(f'{o(b):.1f}' for _, b in job['segs'][:-1]) or 'none'}. Template: {job['look']}. Font: {job.get('font') or 'from the template'}. Captions at: {job.get('cap_y') or 'the place of the template'}, at {job.get('cap_z', 1) * 100:.0f}% of their size.",
            f"White bar: {job['pov'][0]} / {job['pov'][1]} (names under it: {job['title']}){' - turned OFF' if job.get('no_bar') else ' - only on the screen ' + ', '.join(f'{o(a):.1f}-{o(b):.1f}' for a, b in job['bar_at']) + ', the video fills the screen before and after' if job.get('bar_at') else ''}"]
     if job.get("cam"):
         high = job.get("src_h", 1080)
         out.append(f"Framing: cam {job['cam']} in a {round(high * 16 / 9)}x{high} picture, game_x {job.get('game_x', 0.5)}")
     for i, c in zip(ids["caps"], job["caps"]):
         lines = " / ".join((f"[{l[0]}] " if app.is_pov(job) else "") + l[1] for l in c["lines"])
-        out.append(f"{i} caption {o(cap_start(c)):.2f}-{o(c['end']):.2f}: {lines}" + "".join(f" ({k})" for k in ("hot", "shout", "who") if c.get(k)) + (f" (moved on its own to {c['y']})" if "y" in c else ""))
+        out.append(f"{i} caption {o(cap_start(c)):.2f}-{o(c['end']):.2f}: {lines}" + "".join(f" ({k})" for k in ("hot", "shout", "who") if c.get(k)) + (f" (moved on its own to {c['y']})" if "y" in c else "") + (f" (its own size: {c['z'] * 100:.0f}%)" if "z" in c else ""))
     out += [f"{i} sound {o(s[0]):.2f}: {s[1]}, volume {s[2] if len(s) > 2 else 1}{sped(s)}" for i, s in zip(ids["sfx"], job.get("sfx", []))]
     out += [f"{i} big camera {o(w[0]):.2f}-{o(w[1]) if len(w) > 1 else total:.2f}" for i, w in zip(ids["big"], job.get("big", []))]
     out += [f"{i} zoom {o(z[0]):.2f}-{o(z[1]):.2f}: {z[2]}" for i, z in zip(ids["zooms"], job.get("zooms", []))]
@@ -392,7 +400,7 @@ TOOLS = [
     {"name": "result", "description": "See the finished clip at one moment with captions, zooms and flashes. Takes about 5 seconds, so use it to check, not to browse.",
      "inputSchema": {"type": "object", "properties": {"time": NUM}, "required": ["time"]}},
     {"name": "edit", "description": """Make ONE change. The user sees it land on the timeline with your reason. Times are seconds of the finished clip. Give an id to change that item (only the fields you pass change); leave id out to add one.
-caption: start, end, lines (1-3), hot (accent color), shout (bigger capitals)
+caption: start, end, lines (1-3), hot (accent color), shout (bigger capitals), amount (size of only this caption, 0.5-2, 1 = normal)
 sound: start, name, amount (volume, 1 = normal), rate (speed of the sound, 0.25-4: 0.5 = twice as slow and deeper)
 big: start, end (the camera grows)
 zoom: start, end, amount (1.05-1.6, a punch-in on the camera)
@@ -410,9 +418,10 @@ bar: lines (exactly 2, at most 30 characters each), or on (true or false: show t
 framing: cam ([x, y, width, height] of the streamer's camera in source pixels) and/or game_x (0-1, where the picture under it is cropped from)
 template: name. font: name, empty for the template's own
 place: amount (moves all captions: their middle in pixels from the top of the 1920 high clip; 960 is the middle, above 1500 apps cover them; 0 = the template's own place)
+size: amount (size of all captions, 0.5-2, 1 = the template's own size)
 delete: id""",
      "inputSchema": {"type": "object", "required": ["action", "why"], "additionalProperties": False, "properties": {
-         "action": {"enum": [*(k for k in ROWS if k != "note"), "level", "trim", "bar", "framing", "template", "font", "place", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM, "rate": NUM, "x": NUM, "y": NUM, "on": {"type": "boolean"}, "hex": template.COLOUR,
+         "action": {"enum": [*(k for k in ROWS if k != "note"), "level", "trim", "bar", "framing", "template", "font", "place", "size", "delete"]}, "id": TEXT, "start": NUM, "end": NUM, "name": TEXT, "amount": NUM, "rate": NUM, "x": NUM, "y": NUM, "on": {"type": "boolean"}, "hex": template.COLOUR,
          "cam": {"type": "array", "items": NUM, "minItems": 4, "maxItems": 4}, "game_x": NUM,
          "lines": {"type": "array", "items": {"type": "object", "required": ["text"], "additionalProperties": False, "properties": {
              "text": TEXT, "color": {"enum": list(pov_style.KEYS), "description": "only when the captions in result start with a [color]"}}}},
@@ -862,7 +871,7 @@ def launch(me, port):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", cwd=tempfile.gettempdir())
 
 
-EFFECTS = ("graphics", "media", "sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y", "cap_x")
+EFFECTS = ("graphics", "media", "sfx", "music", "big", "zooms", "flashes", "marks", "bw", "speed", "vol", "voice", "font", "cap_y", "cap_x", "cap_z")
 
 
 def clean(job, first):
@@ -879,7 +888,7 @@ def clean(job, first):
     for c in job["caps"]:
         begin = cap_start(c)
         c["lines"] = [[colour, text, [begin] * len(times) if phrase else times] for _, text, times in c["lines"]]
-        for k in ("y", "x", "hot", "shout"):
+        for k in ("y", "x", "z", "hot", "shout"):
             c.pop(k, None)
     if "keys" not in tpl:
         job.pop("cam_h", None)

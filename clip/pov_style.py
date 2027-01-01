@@ -9,6 +9,7 @@ styles: w (plain white), red, gold, blue, green
 Streams (/ytclips): "cam": [x,y,w,h] + "game_x": 0-1, "game_y": rows to cut off the top, stack the facecam over the gameplay (16:9 source). card/end_line/hold are optional.
 "src_h": source height if not 1080. "ad": true prints #ad in the bar, ONLY when the campaign rules ask for it.
 "cap_y": the middle of all captions, in pixels from the top; "y" in one caption moves only that one.
+"cap_z": how big all captions are (1 = as in the template, 0.5-2); "z" in one caption is for only that one.
 "no_bar": true = no white bar, the picture fills the screen. "music": like "sfx", with files from the sounds folder's music folder.
 "bar": height of the white bar (330 if left out; 240 = the user's size); its text shrinks with it. With a smaller bar, keep = 1920 - bar.
 "bar_at": [[start, end]]: the white bar is only on the screen then. It slides in and out at the top, and without it the picture grows until it fills the screen.
@@ -343,26 +344,32 @@ def build(job):
         add(1, a, b, "Bar", f"{{{tags}}}{shape}")
     for a, b, tags, body, name in graphics(job):
         add(4, a, b, "Bar", f"{{{tags}}}{body}", name)
+    def letters(s, text):
+        """Font, size, space between letters and bold of a caption line."""
+        font, size, _, sp = keys[s]
+        if not job.get("font"):
+            return font, size, sp, 1
+        new = FONTS[job["font"]]   # these fonts are heavy already, so no extra bold
+        return job["font"], round(min(size * FONTS[font]["cap"] / new["cap"], (1000 / len(text) - 2) / new["up"])), 2, 0
+
     for n, c in enumerate(job["caps"]):   # its number goes in the name field, for the app
-        hs = [keys[s][1] * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
+        made = [(letters(s, text), text) for s, text, _ in c["lines"]]
+        z = cap_size(job, c, min((1040 - sp * len(text)) / (size * FONTS[font]["wide"](text)) for (font, size, sp, _), text in made))
+        hs = [keys[s][1] * z * (0.82 if s == "red" else 1.12) for s, _, _ in c["lines"]]
         y, t0, t1 = c.get("y", job.get("cap_y", CAP_Y)) - sum(hs) / 2, o(min(l[2][0] for l in c["lines"])), o(c["end"])
         glow = next((keys[s][2] for s, _, _ in c["lines"] if s != "w"), "101010")
         x = c.get("x", job.get("cap_x", 540))
         for (s, text, st), h in zip(c["lines"], hs):
-            font, size, _, sp = keys[s]
-            bold = 1
-            if job.get("font"):   # these fonts are heavy already, so no extra bold
-                new, bold = FONTS[job["font"]], 0
-                size, sp = round(min(size * FONTS[font]["cap"] / new["cap"], (1000 / len(text) - 2) / new["up"])), 2
-                font = job["font"]
+            font, size, sp, bold = letters(s, text)
+            size, edge = round(size * z), lambda n: f"{n * z:g}"
             body = words(text, [o(x) for x in st], t0)
             base = f"\\pos({x},{y + h / 2:.0f})\\fn{font}\\fs{size}\\fsp{sp}\\b{bold}\\fad(0,180)"
             if job.get("snap"):
                 base, body = base.removesuffix("\\fad(0,180)"), text
             if s == "gold":
                 base += "\\i1"
-            add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord11\\blur16}}{body}", n)
-            add(3, t0, t1, "Cap", f"{{{base}\\3c&H000000&\\bord{6 if s == 'red' else 2.5}\\blur1}}{body}", n)
+            add(2, t0, t1, "Cap", f"{{{base}\\1c&H{glow}&\\3c&H{glow}&\\bord{edge(11)}\\blur16}}{body}", n)
+            add(3, t0, t1, "Cap", f"{{{base}\\3c&H000000&\\bord{edge(6 if s == 'red' else 2.5)}\\blur1}}{body}", n)
             y += h
     for a, b, text in job.get("notes", []):
         add(2, o(a), o(b), "Note", f"{{\\pos(540,{NOTE_Y})\\fad(250,250)\\bord9\\blur12}}*{text}*")
@@ -377,6 +384,11 @@ def build(job):
         st("Show", "Arial", 48, "000000", "000000", 1, 0, 0, 0), st("Cap", "Arial", 58, "FFFFFF", "000000", 1, 0, 8, 2),
         st("Note", "Arial", 42, "FFFFFF", "000000", 1, 1, 5, 2), st("End", "Segoe UI Semibold", 72, "FFFFFF", "000000", 0, 0, 0, 2),
         "", "[Events]", "Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text"] + ev) + "\n"
+
+
+def cap_size(job, c, room):
+    """How many times its normal size a caption is. room: how many times fits on the screen; that only stops it from growing."""
+    return min(c.get("z", job.get("cap_z", 1)), max(room, 1))
 
 
 def bar_of(job):

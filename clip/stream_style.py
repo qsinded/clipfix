@@ -16,6 +16,7 @@ Reads the same job as pov_style.py (src, segs, cam, game_x, game_y, src_h, caps,
   guests [{"src": file, "at": source second in that file for start, "start": t, "end": t, "cam": [x,y,w,h]}] friends' cameras, bottom half
   music  songs from the sounds folder's music folder, [t, file, volume, length, offset] like sfx
   sfx    1-3 only: boom on the punch, pop when a face or message appears
+  cap_z  how big all captions are (1 = as in the look, 0.5-2); "z" in one caption is for only that one
   cap_y  middle of every caption, in pixels from the top (0-1920). Left out: the look decides
   zooms, flashes, speed, font   as in pov_style.py; a zoom punches in on the camera
 Caption "shout": true = capitals and bigger. Caption "hot": true = the style's accent colour.
@@ -23,7 +24,7 @@ Caption "shout": true = capitals and bigger. Caption "hot": true = the style's a
 import json, os, re, subprocess, sys, textwrap
 
 from font_info import FONTS
-from pov_style import BAR, DEBLOCK, align, bar_moves, bar_of, evened, flashes, frame_rate, full_screen, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
+from pov_style import BAR, DEBLOCK, align, bar_moves, bar_of, cap_size, evened, flashes, frame_rate, full_screen, graphics, grey, fonts_here, load_styles, marks, out_time, own_audio, own_sound, paced, play, sounds, splits, ts, zoom_at, zoomed, overlays
 from clip_tools import load_words
 
 # styles/<look>.json: font, size, hook_size, upper, limit (characters per line), line_h (line height).
@@ -124,7 +125,10 @@ def build(job):
     faces = []
     for n, c in enumerate(job["caps"]):   # its number goes in the name field, for the app
         who = job.get("who", {}).get(c.get("who"), {})
-        ph = phrases(c, limit, style.get("words", 99))
+        long = max(len(w) for l in c["lines"] for w in l[1].split())
+        z = cap_size(job, c, limit / long)
+        ph = phrases(c, min(limit, max(int(limit / z + 0.001), long)), style.get("words", 99))   # bigger letters: fewer on a line
+        high = round(line_h * z)
         for i, (t, lines) in enumerate(ph):
             stop = ph[i + 1][0] if i + 1 < len(ph) else c["end"]
             a, b, mid = o(t), o(stop), (t + stop) / 2   # a phrase that starts just before the punch belongs to the big layout
@@ -133,15 +137,15 @@ def build(job):
             if any(g["start"] <= mid < g["end"] for g in job.get("guests", [])):
                 y = top + seam - 15   # on the line between the two cameras, clear of both faces
             if style.get("on_seam"):
-                y = top + seam - (len(lines) - 1) * line_h / 2
+                y = top + seam - (len(lines) - 1) * high / 2
             if "y" in c or "cap_y" in job:
-                y = c.get("y", job.get("cap_y")) - (len(lines) - 1) * line_h / 2
+                y = c.get("y", job.get("cap_y")) - (len(lines) - 1) * high / 2
             x = c.get("x", job.get("cap_x", 540))
-            fs = round(size * 1.12) if c.get("shout") else size
+            fs = round((round(size * 1.12) if c.get("shout") else size) * z)
             fill, edge = ("FFFFFF", bgr(who["color"])) if who else (bgr(style.get("accent", "FFFFFF") if c.get("hot") else style.get("color", "FFFFFF")), bgr(style.get("edge_color", "000000")))
             pop = f"\\fscx82\\fscy82\\t(0,90,\\fscx104\\fscy104)\\t(90,150,\\fscx100\\fscy100)"
             for k, text in enumerate(lines):
-                add(3, a, b, f"\\pos({x},{y + k * line_h})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8)}\\shad0{pop}", text.upper() if c.get("shout") else case(text), n)
+                add(3, a, b, f"\\pos({x},{y + k * high})\\fs{fs}\\1c&H{fill}&\\3c&H{edge}&\\bord{style.get('edge', 8) * z:g}\\shad0{pop}", text.upper() if c.get("shout") else case(text), n)
             if who.get("face"):
                 faces.append((c["who"], a, b, y - 140, x))
     head = ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "", "[V4+ Styles]",

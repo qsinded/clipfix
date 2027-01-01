@@ -132,6 +132,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
   <div data-tab="captions">
   <div class="pick"><button id="addcap">Add caption</button></div>
   <div class="pick" id="place" role="group" aria-label="Where the captions are"><button data-to="">Template’s place</button><button data-to="high">High</button><button data-to="middle">Middle</button><button data-to="low">Low</button><span>These move all captions. Drag one in the preview to move only that one, or hold Shift to move all</span></div>
+  <div class="pick"><label>Size of all captions <input type="range" id="capsize" min="50" max="200" step="5"></label><span id="capsizepct"></span><span>To change only one, click it on the timeline and use the Size slider there</span></div>
   <div id="caps"></div>
   </div>
   <div data-tab="media">
@@ -400,6 +401,7 @@ function drawSubs(t) {
     let [x, y] = e.pos || [540, 960]
     if (e.move) { const [x1, y1, x2, y2, , ms] = e.move, k = Math.min((t - e.a) * 1000 / ms, 1); x = x1 + (x2 - x1) * k; y = y1 + (y2 - y1) * k }
     if (isCap(e) && (capOn < 0 || capOn == e.cap)) { y += capDrag; x += capSide }
+    if (capZoom && isCap(e) && (capZoom.i < 0 || capZoom.i == e.cap)) { const m = capMid(e.cap)?.seen ?? y, k = capZoom.v / capZoom.was[e.cap]; ctx.translate(x, m); ctx.scale(k, k); ctx.translate(-x, -m) }
     if (gDrag?.i == e.graphic) { x += gDrag.dx; y += gDrag.dy }
     let see = 1 - e.alpha
     if (e.fad) see *= Math.min(1, e.fad[0] ? (t - e.a) * 1000 / e.fad[0] : 1, e.fad[1] ? (e.z - t) * 1000 / e.fad[1] : 1)
@@ -429,6 +431,8 @@ function drawSubs(t) {
 }
 // ---- where the captions are: one height for all of them (cap_y), and a caption can have its own (y)
 let capDrag = 0, capSide = 0, capOn = -1   // how far a caption is being dragged until the server has drawn it there, and which one (-1 = all)
+let capZoom = null   // {i, v, was}: the size of caption i (-1 = all) while its slider is dragged, and the sizes before
+const sizeOf = c => c.z ?? job.cap_z ?? 1
 const isCap = e => e.style == 'Cap' || (e.style == 'T' && e.layer == 3)
 function block(list) { const ys = list.map(e => e.pos[1]), a = Math.min(...ys), z = Math.max(...ys); return {mid: (a + z) / 2, half: (z - a + Math.max(...list.map(e => e.fs))) / 2} }
 function fitCaps(y, i = -1) {   // the tallest caption, with its round face if there is one, stays between the white bar and the bottom
@@ -585,6 +589,8 @@ $('vidplace').onclick = e => {
   if (by != null) by ? moveVid(seen.vid_y + +by) : edit(() => { for (const k of ['vid_x', 'vid_y', 'vid_z']) delete job[k] })
 }
 const spots = {high: () => fitCaps(0), middle: () => fitCaps(960), low: () => fitCaps(1420)}
+$('capsize').oninput = () => { $('capsizepct').textContent = $('capsize').value + '%'; capZoom = {i: -1, v: $('capsize').value / 100, was: job.caps.map(sizeOf)}; $('exact').hidden = true }
+$('capsize').onchange = async () => { const v = $('capsize').value / 100; await edit(() => { v == 1 ? delete job.cap_z : job.cap_z = v; for (const c of job.caps) delete c.z }); capZoom = null }
 $('place').onclick = e => { const to = e.target.dataset.to; if (to != null) moveCaps(to ? spots[to]() : null) }
 // ---- pictures and videos over the clip: [start, end, name, middle x, middle y, width, volume, where in the video it starts]
 const library = name => name.startsWith('clip:') ? media(name.slice(5)) : '/library/' + encodeURIComponent(name), pictures = {}
@@ -1037,6 +1043,7 @@ function draw() {
     b.title = 'Delete (you can undo this)'; b.setAttribute('aria-label', `Delete ${name}`); b.dataset.key = `x.${row}.${i}`; b.onclick = () => remove({row, i})
     return b
   }
+  $('capsize').value = (job.cap_z ?? 1) * 100; $('capsizepct').textContent = $('capsize').value + '%'
   $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; pace(video.currentTime)
   $('split').disabled = !!sel && !['segs', 'sfx', 'music', 'vol', 'voice'].includes(sel.row); $('baron').checked = !job.no_bar
   $('bario').checked = !!job.bar_at?.length; $('bario').disabled = !!job.no_bar; $('barhint').hidden = !job.bar_at?.length || !!job.no_bar
@@ -1133,7 +1140,12 @@ function picked(el) {
   if (it.row == 'caps') {
     const c = job.caps[it.i], b = capMid(it.i), add = (name, go) => { const x = el('button', '', {marginLeft: '4px'}, name); x.dataset.key = `picked.${name}`; x.onclick = go; p.append(x) }
     if (b) for (const [name, by] of [['Higher', -40], ['Lower', 40]]) add(name, () => moveCap(it.i, fitCaps(b.mid + by, it.i)))
-    if (c.y != null || c.x != null) add('Back with the others', () => edit(() => { delete c.y; delete c.x }))
+    if (c.y != null || c.x != null || c.z != null) add('Back with the others', () => edit(() => { delete c.y; delete c.x; delete c.z }))
+    const v = el('input', '', {width: '120px', verticalAlign: 'middle'}), pct = el('span', '', {}, ` ${Math.round(sizeOf(c) * 100)}%`)
+    Object.assign(v, {type: 'range', min: 50, max: 200, step: 5, value: sizeOf(c) * 100}); v.setAttribute('aria-label', 'Size of this caption'); v.dataset.key = 'picked.size'
+    v.oninput = () => { pct.textContent = ` ${v.value}%`; capZoom = {i: it.i, v: v.value / 100, was: job.caps.map(sizeOf)}; $('exact').hidden = true }
+    v.onchange = async () => { await edit(() => { c.z = v.value / 100 }); capZoom = null }
+    p.append('  Size ', v, pct)
   }
   if (it.row == 'vol') loud(job.vol[it.i][2], v => { job.vol[it.i][2] = v })
   if (it.row == 'speed') {

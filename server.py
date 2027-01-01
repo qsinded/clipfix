@@ -234,6 +234,8 @@ def check(job, original):
     parts = sorted(job.get("vol", []))
     need(all(a[1] <= b[0] for a, b in zip(parts, parts[1:])), "Two volume changes cannot overlap. Move or shorten one first.")
     need("cap_y" not in job or type(job["cap_y"]) in (int, float) and 0 <= job["cap_y"] <= 1920, "Captions must be on the screen")
+    for z in [job.get("cap_z", 1), *(c.get("z", 1) for c in job["caps"])]:
+        need(type(z) in (int, float) and 0.5 <= z <= 2, "Captions can be between 50% and 200% of their normal size")
     for k, low, high in (("cap_x", 0, 1080), ("vid_x", -2160, 2160), ("vid_z", 0.3, 3)):
         need(k not in job or type(job[k]) in (int, float) and low <= job[k] <= high, "Captions and video must stay on the screen")
     need(("frames" in job) == ("frames" in original), "This clip was made again with its whole footage. Close Clip Fixer and open it again.")
