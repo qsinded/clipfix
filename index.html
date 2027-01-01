@@ -111,7 +111,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
 <section id="bottom" aria-label="Timeline">
   <div id="tools">
     <button id="undo" title="Ctrl+Z">Undo</button><button id="redo" title="Ctrl+Y">Redo</button>
-    <button id="split" title="Cut the video in two at the yellow line, or the selected sound or song (S key)">Split</button><button id="del" title="Delete or Backspace key">Delete</button>
+    <button id="split" title="Cut the video in two at the yellow line, or the selected sound, song or sound wave (S key)">Split</button><button id="del" title="Delete or Backspace key">Delete</button>
     <span id="picked"></span>
     <label title="Or hold Ctrl and scroll on the timeline">Zoom <input type="range" id="tlzoom" min="1" step="any"></label>
   </div>
@@ -245,7 +245,7 @@ dialog label{display:block;margin-bottom:12px}dialog input{width:100%;margin-top
     <dt>Drag a picture, caption or the video in the preview</dt><dd>Move it anywhere. Drag a yellow corner to change a picture’s size.</dd>
     <dt>Right click on the timeline</dt><dd>Split, cut off, delete or add something at that moment</dd>
     <dt><kbd>Shift</kbd> and drag a caption</dt><dd>Move all captions to that height</dd>
-    <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound or song</dd>
+    <dt><kbd>S</kbd></dt><dd>Split the video at the yellow line, or the selected sound, song or sound wave</dd>
     <dt><kbd>Delete</kbd> or <kbd>Backspace</kbd></dt><dd>Delete the item</dd>
     <dt><kbd>Ctrl</kbd> <kbd>C</kbd> / <kbd>Ctrl</kbd> <kbd>V</kbd></dt><dd>Copy the selected item, and paste it at the yellow line, also in another clip. A picture you copied somewhere else can be pasted too.</dd>
     <dt><kbd>Ctrl</kbd> <kbd>Z</kbd> / <kbd>Ctrl</kbd> <kbd>Y</kbd></dt><dd>Undo / redo</dd>
@@ -1038,7 +1038,7 @@ function draw() {
     return b
   }
   $('voice').value = (job.voice ?? 1) * 100; $('voicepct').textContent = $('voice').value + '%'; pace(video.currentTime)
-  $('split').disabled = !!sel && !['segs', 'sfx', 'music'].includes(sel.row); $('baron').checked = !job.no_bar
+  $('split').disabled = !!sel && !['segs', 'sfx', 'music', 'vol', 'voice'].includes(sel.row); $('baron').checked = !job.no_bar
   $('bario').checked = !!job.bar_at?.length; $('bario').disabled = !!job.no_bar; $('barhint').hidden = !job.bar_at?.length || !!job.no_bar
   for (const id of ['p0', 'p1', 'title', 'ad']) $(id).disabled = !!job.no_bar
   $('sfxs').replaceChildren(...allSounds().map(({row: kind, i, s}) => {
@@ -1292,10 +1292,10 @@ $('tl').addEventListener('contextmenu', e => {
   pause()
   if (e.button == 2 && Math.abs(e.clientX - box.left - now() * px) > 8) seek((e.clientX - box.left) / px)   // next to the yellow line: the moment picked before stays
   sel = row ? {row, i: +i} : e.target.closest('.wave') ? {row: 'voice', i: 0} : null; draw()
-  const t = round(toSrc(now())), cut = row == 'segs' && job.segs[+i], inside = cut && t > cut[0] + .2 && t < cut[1] - .2, sound = row == 'sfx' || row == 'music'
+  const t = round(toSrc(now())), cut = row == 'segs' && job.segs[+i], inside = cut && t > cut[0] + .2 && t < cut[1] - .2, sound = row == 'sfx' || row == 'music', own = row == 'vol' || sel?.row == 'voice'
   const list = [
     ...(cut ? [['Split here', split, inside], ['Cut off this piece’s start', () => cutTo(+i, 0, t), inside], ['Cut off this piece’s end', () => cutTo(+i, 1, t), inside], ['Delete this piece', () => remove(), job.segs.length > 1]] : []),
-    ...(sound ? [['Split here', split, true], ['Slow this sound down', () => edit(() => soundSpeed(job[row][+i], .5)), true]] : []), ...(row && !cut ? [['Delete', () => remove(), true]] : []), null,
+    ...(sound ? [['Split here', split, true], ['Slow this sound down', () => edit(() => soundSpeed(job[row][+i], .5)), true]] : []), ...(own ? [['Split here', split, true]] : []), ...(row == 'vol' ? [['Silence this part', () => edit(() => { job.vol[+i][2] = 0 }), job.vol[+i][2] > 0]] : []), ...(row && !cut ? [[row == 'vol' ? 'Back to normal sound' : 'Delete', () => remove(), true]] : []), null,
     ...[['Add a note for Claude here', 'addask'], ['Add caption here', 'addcap'], ['Add slow motion here', 'addspeed'], ['Add speed up here', 'addfast'], ['Add zoom here', 'addzoom'], ['Add volume change here', 'addvol']].map(([name, id]) => [name, () => $(id).click(), true])]
   $('menu').replaceChildren(...list.map(x => {
     if (!x) return document.createElement('hr')
@@ -1303,7 +1303,7 @@ $('tl').addEventListener('contextmenu', e => {
     b.onclick = () => { $('menu').hidePopover(); x[1]() }
     return b
   }))
-  if (!row) $('menu').querySelector('hr').remove()
+  if (!row && !own) $('menu').querySelector('hr').remove()
   $('menu').showPopover()
   const at = e.button == 2 ? [e.clientX, e.clientY] : [(item || $('tl')).getBoundingClientRect().left + 20, (item || $('tl')).getBoundingClientRect().bottom]
   $('menu').style.left = Math.min(at[0], innerWidth - $('menu').offsetWidth - 8) + 'px'; $('menu').style.top = Math.max(Math.min(at[1], innerHeight - $('menu').offsetHeight - 8), 8) + 'px'
@@ -1366,11 +1366,19 @@ function split() {
     pause()
     return edit(() => { const [a, b] = job.segs[i]; job.segs.splice(i, 1, [a, t], [t, b]); sel = {row: 'segs', i: i + 1} })
   }
+  if (sel.row == 'voice' || sel.row == 'vol') return splitOwn()
   if (!['sfx', 'music'].includes(sel.row)) return
   const {row, i} = sel, s = job[row][i], {a, z} = span(row, s), o = now()
   if (!(o > a + .05 && o < z - .05)) return say('Put the yellow line inside the sound first, then split.', true)
   pause()
   edit(() => { const from = s[4] || 0, fast = s.slice(5); job[row].splice(i, 1, [s[0], s[1], s[2] ?? 1, round(o - a), from, ...fast], [round(toSrc(o)), s[1], s[2] ?? 1, round(z - o), round(from + (o - a) * (fast[0] || 1)), ...fast]); sel = {row, i: i + 1} })
+}
+function splitOwn() {   // the video's own sound: both sides of the yellow line get their own loudness
+  const t = round(toSrc(now())), vol = job.vol || [], i = sel.row == 'vol' ? sel.i : vol.findIndex(([a, b]) => t > a && t < b)
+  const [a, b, v] = vol[i] || [Math.max(job.segs[0][0], ...vol.map(w => w[1]).filter(z => z <= t)), Math.min(job.segs.at(-1)[1], ...vol.map(w => w[0]).filter(s => s >= t)), job.voice ?? 1]
+  if (!(t > a + .05 && t < b - .05)) return say('Put the yellow line inside the part of the sound you want to split first.', true)
+  pause()
+  return edit(() => { const at = i < 0 ? vol.length : i; (job.vol ||= []).splice(at, i < 0 ? 0 : 1, [a, t, v], [t, b, v]); sel = {row: 'vol', i: at + 1} })
 }
 $('split').onclick = split
 $('voice').oninput = () => { $('voicepct').textContent = $('voice').value + '%'; setLevel($('voice').value / 100) }
