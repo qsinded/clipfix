@@ -33,6 +33,10 @@ class CaptionSize(unittest.TestCase):
                 self.assertAlmostEqual(sizes(own, 1)[0] / sizes(was, 1)[0], 0.6, delta=0.02)
                 self.assertEqual(self.build(look, cap_z=1, **font), was)
 
+    def test_every_template_font_can_be_measured(self):
+        used = {k[0] for s in pov_style.load_styles().values() for k in s.get("keys", {}).values()}
+        self.assertEqual(used - set(pov_style.FONTS), set())
+
     def test_it_grows_around_its_middle(self):
         caps = [{"lines": [["w", "OH NO", [11, 11.5]], ["w", "RUN", [12]]], "end": 13}]   # two lines of the same height
         for z in (0.6, 1.4):

@@ -4,7 +4,7 @@ wide: function, the average letter width of a text. above / below: the line's he
 import os, struct
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
-WINDOWS = [os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", f) for f in ("impact.ttf", "ariblk.ttf", "arialbd.ttf", "georgiab.ttf", "CHILLER.TTF")]
+WINDOWS = [os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts", f) for f in ("impact.ttf", "ariblk.ttf", "arialbd.ttf", "georgiab.ttf", "CHILLER.TTF", "seguibl.ttf", "seguisb.ttf")]
 
 
 def read(path):
